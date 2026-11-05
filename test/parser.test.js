@@ -1,7 +1,36 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import test from "node:test";
 
-import { parseTerm, parseType } from "./parser.ts";
+registerHooks({
+  load(url, context, nextLoad) {
+    const assetUrl = new URL(url);
+    if (assetUrl.protocol === "file:" && assetUrl.searchParams.has("raw")) {
+      return {
+        format: "module",
+        source: `export default ${JSON.stringify(readFileSync(assetUrl, "utf8"))};`,
+        shortCircuit: true,
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { parseTerm, parseType } = await import("../dist/parser.js");
+const { arenaFromType } = await import("../dist/arena.js");
+
+test("builds an arena from parsed type text", () => {
+  assert.deepEqual(arenaFromType(parseType("(nat x unit) -> nat")), {
+    kind: "FunctionArena",
+    parameter: {
+      kind: "ProductArena",
+      left: { kind: "NatArena" },
+      right: { kind: "UnitArena" },
+    },
+    result: { kind: "NatArena" },
+  });
+});
 
 test("parses type precedence and associativity", () => {
   assert.deepEqual(parseType("nat x unit -> nat -> unit"), {

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import grammarSource from "../language.ohm?raw";
 import * as ohm from "ohm-js";
 
 export type TypeNode =
@@ -18,8 +18,6 @@ export type TermNode =
 		}
 	| { kind: "Application"; callee: TermNode; argument: TermNode }
 	| { kind: "Addition"; left: TermNode; right: TermNode };
-
-const grammarSource = readFileSync(new URL("./language.ohm", import.meta.url), "utf8");
 
 export const languageGrammar = ohm.grammar(grammarSource);
 

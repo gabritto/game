@@ -3,12 +3,21 @@
   "version": "1.0.0",
   "description": "",
   "type": "module",
-  "main": "index.js",
+  "main": "dist/index.js",
   "scripts": {
-    "test": "node --experimental-strip-types --test parser.test.js"
+    "dev": "vite",
+    "build": "tsc && vite build --outDir dist/web",
+    "preview": "vite preview --outDir dist/web",
+    "test": "tsc && node --test test/parser.test.js"
   },
   "dependencies": {
     "d3": "^7.9.0",
     "ohm-js": "^17.5.0"
+  },
+  "devDependencies": {
+    "@types/d3": "^7.4.3",
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5"
   }
 }
