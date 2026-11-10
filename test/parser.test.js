@@ -18,18 +18,42 @@ registerHooks({
 });
 
 const { parseTerm, parseType } = await import("../dist/parser.js");
-const { arenaFromType } = await import("../dist/arena.js");
+const { arenaFromType, arenaToString, arenaToTree, getArenaColor } = await import("../dist/arena.js");
 
 test("builds an arena from parsed type text", () => {
   assert.deepEqual(arenaFromType(parseType("(nat x unit) -> nat")), {
     kind: "FunctionArena",
     parameter: {
       kind: "ProductArena",
-      left: { kind: "NatArena" },
-      right: { kind: "UnitArena" },
+      left: { kind: "NatArena", id: 1 },
+      right: { kind: "UnitArena", id: 2 },
     },
-    result: { kind: "NatArena" },
+    result: { kind: "NatArena", id: 3 },
   });
+});
+
+test("keeps repeated arena strings distinct and punctuation unidentified", () => {
+  const pieces = arenaToString(arenaFromType(parseType("nat -> nat")));
+  assert.deepEqual(pieces, [
+    { string: "(" },
+    { string: "Nat", id: 1 },
+    { string: "=>" },
+    { string: "Nat", id: 2 },
+    { string: ")" },
+  ]);
+  assert.notEqual(getArenaColor(1), getArenaColor(2));
+});
+
+test("distinguishes Q/A and O/P roles for rendering", () => {
+  const tree = arenaToTree(arenaFromType(parseType("nat -> unit")));
+  const parameter = tree.children[0];
+  const result = parameter.children[0];
+  assert.equal(tree.qa, "answer");
+  assert.equal(parameter.qa, "question");
+  assert.equal(result.qa, "answer");
+  assert.equal(tree.op, "proponent");
+  assert.equal(parameter.op, "opponent");
+  assert.equal(result.op, "proponent");
 });
 
 test("parses type precedence and associativity", () => {

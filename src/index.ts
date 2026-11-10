@@ -1,4 +1,4 @@
-import { arenaFromType, arenaToString, visArena } from "./arena.js";
+import { arenaFromType, arenaToString, getArenaColor, visArena } from "./arena.js";
 import { parseType } from "./parser.js";
 
 const form = document.querySelector<HTMLFormElement>("#arena-form");
@@ -14,7 +14,18 @@ const renderArena = () => {
         const arena = arenaFromType(parseType(typeInput.value));
         const title = document.createElement("h2");
         title.id = "arena-title";
-        title.textContent = arenaToString(arena);
+        for (const piece of arenaToString(arena)) {
+            if (piece.id === undefined) {
+                title.append(document.createTextNode(piece.string));
+                continue;
+            }
+            const span = document.createElement("span");
+            span.className = "arena-highlight";
+            span.dataset.arenaId = String(piece.id);
+            span.style.backgroundColor = getArenaColor(piece.id);
+            span.textContent = piece.string;
+            title.append(span);
+        }
         container.replaceChildren(title, visArena(arena));
         typeInput.removeAttribute("aria-invalid");
         errorMessage.textContent = "";

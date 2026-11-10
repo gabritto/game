@@ -2,53 +2,105 @@ import type { TypeNode } from "./parser.js";
 import * as d3 from "d3";
 
 type Arena =
-	| { kind: "UnitArena" }
-    | { kind: "NatArena" }
-    | { kind: "FunctionArena"; parameter: Arena; result: Arena }
+	| { kind: "UnitArena", id: ArenaId }
+    | { kind: "NatArena", id: ArenaId }
+    | { kind: "FunctionArena"; parameter: Arena; result: Arena } // TODO: add id here and below?
     | { kind: "ProductArena"; left: Arena; right: Arena }
-
+    
 // type ArenaKind = Arena["kind"];
 
-type Leaning = "left" | "right";
+type ArenaId = number;
+type ArenaString = {
+    id?: ArenaId; // No id means operator or brackets
+    string: string;
+};
 
-type ArenaTree = { label: string, children?: ArenaTree[], leaning?: Leaning };
+type Leaning = "left" | "right";
+type QA = "question" | "answer";
+type OP = "opponent" | "proponent";
+
+// Each node is a move or metamove.
+type ArenaTree = {
+    label: string,
+    children?: ArenaTree[],
+    leaning?: Leaning,
+    aggregate?: true,
+    id?: ArenaId;
+    qa: QA;
+    op: OP;
+};
+
+// === Arena ===
 
 export function arenaFromType(type: TypeNode): Arena {
-    switch (type.kind) {
-        case "UnitType":
-            return { kind: "UnitArena" };
-        case "NatType":
-            return { kind: "NatArena" };
-        case "FunctionType":
-            return {
-                kind: "FunctionArena",
-                parameter: arenaFromType(type.parameter),
-                result: arenaFromType(type.result),
-            };
-        case "ProductType":
-            return {
-                kind: "ProductArena",
-                left: arenaFromType(type.left),
-                right: arenaFromType(type.right),
-            };
-        default:
-            throw new Error(`Unsupported type: ${(type as any).kind}`);
+    let nextId = 1;
+    return arenaFromTypeWorker(type);
+    function arenaFromTypeWorker(type: TypeNode): Arena {
+        switch (type.kind) {
+            case "UnitType":
+                return { kind: "UnitArena", id: nextId++ };
+            case "NatType":
+                return { kind: "NatArena", id: nextId++ };
+            case "FunctionType":
+                return {
+                    kind: "FunctionArena",
+                    parameter: arenaFromTypeWorker(type.parameter),
+                    result: arenaFromTypeWorker(type.result),
+                };
+            case "ProductType":
+                return {
+                    kind: "ProductArena",
+                    left: arenaFromTypeWorker(type.left),
+                    right: arenaFromTypeWorker(type.right),
+                };
+            default:
+                throw new Error(`Unsupported type: ${(type as any).kind}`);
+        }
     }
 }
 
-export function arenaToString(arena: Arena): string {
+// === Arena string ===
+
+function stringToArenaString(str: string): ArenaString {
+    return { string: str };
+}
+
+export function getArenaColor(id: ArenaId): string {
+    const palette = d3.schemePastel2;
+    return palette[(id - 1) % palette.length];
+}
+
+export function arenaToString(arena: Arena): ArenaString[] {
     switch (arena.kind) {
         case "UnitArena":
-            return "1";
+            return [{ string: "1",  id: arena.id }];
         case "NatArena":
-            return "Nat";
+            return [{ string: "Nat", id: arena.id }];
         case "FunctionArena":
-            return `(${arenaToString(arena.parameter)} => ${arenaToString(arena.result)})`;
+            return [stringToArenaString("("), ...arenaToString(arena.parameter), stringToArenaString("=>"), ...arenaToString(arena.result), stringToArenaString(")")];
         case "ProductArena":
-            return `(${arenaToString(arena.left)} x ${arenaToString(arena.right)})`;
+            return [stringToArenaString("("), ...arenaToString(arena.left), stringToArenaString("x"), ...arenaToString(arena.right), stringToArenaString(")")];
         default:
             throw new Error(`Unsupported arena: ${(arena as any).kind}`);
     }
+}
+
+// === Arena tree ===
+
+
+function complementOP(op: OP): OP {
+    return op === "opponent" ? "proponent" : "opponent";
+}
+
+function complementTree(tree: ArenaTree): ArenaTree {
+    return {
+        label: tree.label,
+        id: tree.id,
+        aggregate: tree.aggregate,
+        qa: tree.qa,
+        op: complementOP(tree.op),
+        children: tree.children?.map(complementTree) ?? []
+    };
 }
 
 function appendChild(tree: ArenaTree, child: ArenaTree) {
@@ -61,18 +113,21 @@ function appendChild(tree: ArenaTree, child: ArenaTree) {
 export function arenaToTree(arena: Arena): ArenaTree {
     switch (arena.kind) {
         case "UnitArena":
-            return { label: "()" };
+            return { label: "()", id: arena.id, qa: "answer", op: "proponent" };
         case "NatArena":
-            return { label: "n" };
+            return { label: "n", id: arena.id, aggregate: true, qa: "answer", op: "proponent" };
         case "FunctionArena":
-            const fromTree = arenaToTree(arena.parameter);
+            const fromTree = complementTree(arenaToTree(arena.parameter));
             const toTree = arenaToTree(arena.result);
             appendChild(fromTree, toTree);
             fromTree.leaning = "right";
+            fromTree.qa = "question";
             return {
                 label: "*",
                 children: [fromTree],
                 leaning: "left",
+                qa: "answer",
+                op: "proponent",
             };
         case "ProductArena":
             const leftTree = arenaToTree(arena.left);
@@ -80,6 +135,9 @@ export function arenaToTree(arena: Arena): ArenaTree {
             return {
                 label: `<${leftTree.label}, ${rightTree.label}>`,
                 children: [...leftTree.children ?? [], ...rightTree.children ?? []],
+                qa: "answer",
+                op: "proponent",
+                aggregate: leftTree.aggregate || rightTree.aggregate
             };
         default:
             throw new Error(`Unsupported arena: ${(arena as any).kind}`);
@@ -88,32 +146,83 @@ export function arenaToTree(arena: Arena): ArenaTree {
 
 function getChildren(root: ArenaTree): ArenaTree[] {
     const children = root.children ?? [];
-    if (root.leaning === "left") {
-        return [...children, { label: "" }];
+    // Force a single child to lean left or right.
+    if (root.leaning === "left" && children.length === 1) {
+        return [...children, { label: "", qa: "answer", op: "proponent" }];
     }
-    if (root.leaning === "right") {
-        return [{ label: "" }, ...children];
+    if (root.leaning === "right" && children.length === 1) {
+        return [{ label: "", qa: "answer", op: "proponent" }, ...children];
     }
     return children;
 }
 
 export function visArena(arena: Arena) {
     const arenaTree = arenaToTree(arena);
-    const root = d3.tree<ArenaTree>().size([680, 320])(
-        d3.hierarchy(arenaTree, getChildren)
-    );
+    const hierarchy = d3.hierarchy(arenaTree, getChildren);
+    const nodeRadius = 40;
+    const fontSize = 13;
+    const fontFamily = getComputedStyle(document.body).fontFamily;
+    const playerColors: Record<OP, string> = {
+        proponent: d3.schemeCategory10[0],
+        opponent: d3.schemeCategory10[2],
+    };
+
+    const root = d3.tree<ArenaTree>()
+        .nodeSize([nodeRadius * 2 + 24, nodeRadius * 2 + 36])(hierarchy);
+    const layoutNodes = root.descendants();
+    const left = d3.min(layoutNodes, node => node.x)!;
+    const right = d3.max(layoutNodes, node => node.x)!;
+    const margin = nodeRadius + 24;
+    const width = Math.max(800, right - left + margin * 2);
+    const legendHeight = 56;
+    const height = Math.max(400, d3.max(layoutNodes, node => node.y)! + margin * 2) + legendHeight;
+    const center = (left + right) / 2;
 
     const svg = d3.create("svg")
-        .attr("viewBox", "0 0 800 400")
-        .attr("width", 800)
-        .attr("height", 400)
+        .attr("viewBox", `${center - width / 2} ${-margin} ${width} ${height}`)
+        .attr("width", width)
+        .attr("height", height)
         .attr("role", "img")
-        .attr("aria-label", `Arena for ${arenaToString(arena)}`)
+        .attr("aria-label", `Arena for ${arenaToString(arena).map(piece => piece.string).join("")}`)
         .style("max-width", "100%")
         .style("height", "auto");
 
-    const group = svg.append("g")
-        .attr("transform", "translate(60,40)");
+    const padding = nodeRadius + 8;
+    const regions = layoutNodes
+        .filter(node => node.data.id !== undefined && node.data.label !== "")
+        .map(node => {
+            const subtree = node.descendants()
+                .filter(child => child.data.label !== "");
+            const x = d3.min(subtree, child => child.x)! - padding;
+            const y = d3.min(subtree, child => child.y)! - padding;
+
+            return {
+                id: node.data.id!,
+                x,
+                y,
+                width: d3.max(subtree, child => child.x)! + padding - x,
+                height: d3.max(subtree, child => child.y)! + padding - y,
+            };
+        })
+        .sort((first, second) =>
+            second.width * second.height - first.width * first.height
+        );
+
+    svg.append("g")
+        .attr("class", "arena-backgrounds")
+        .attr("pointer-events", "none")
+        .selectAll("rect")
+        .data(regions)
+        .join("rect")
+        .attr("data-arena-id", region => region.id)
+        .attr("x", region => region.x)
+        .attr("y", region => region.y)
+        .attr("width", region => region.width)
+        .attr("height", region => region.height)
+        .attr("rx", 8)
+        .attr("fill", region => getArenaColor(region.id));
+
+    const group = svg.append("g");
 
     group.selectAll("path")
         .data(root.links().filter(link =>
@@ -121,8 +230,16 @@ export function visArena(arena: Arena) {
             link.target.data.label !== ""
         ))
         .join("path")
-        .attr("d", ({ source, target }) =>
-            `M${source.x},${source.y}L${target.x},${target.y}`)
+        .attr("d", ({ source, target }) => {
+            const distance = Math.hypot(target.x - source.x, target.y - source.y);
+            const directionX = (target.x - source.x) / distance;
+            const directionY = (target.y - source.y) / distance;
+            const squareOffset = nodeRadius / Math.max(Math.abs(directionX), Math.abs(directionY));
+            const sourceOffset = source.data.qa === "question" ? squareOffset : nodeRadius;
+            const targetOffset = target.data.qa === "question" ? squareOffset : nodeRadius;
+            return `M${source.x + directionX * sourceOffset},${source.y + directionY * sourceOffset}` +
+                `L${target.x - directionX * targetOffset},${target.y - directionY * targetOffset}`;
+        })
         .attr("stroke", "#999")
         .attr("fill", "none");
 
@@ -131,12 +248,96 @@ export function visArena(arena: Arena) {
         .join("g")
         .attr("transform", node => `translate(${node.x},${node.y})`);
 
-    nodes.append("circle").attr("r", 5).attr("fill", "#16867a");
+    nodes.filter(node => node.data.qa === "answer")
+        .append("circle")
+        .attr("r", nodeRadius);
+    nodes.filter(node => node.data.qa === "question")
+        .append("rect")
+        .attr("x", -nodeRadius)
+        .attr("y", -nodeRadius)
+        .attr("width", nodeRadius * 2)
+        .attr("height", nodeRadius * 2);
+
+    const aggregateNodes = nodes.filter(node => node.data.aggregate === true);
+    const innerRadius = nodeRadius - 6;
+    aggregateNodes.filter(node => node.data.qa === "answer")
+        .append("circle")
+        .attr("class", "aggregate-outline")
+        .attr("r", innerRadius);
+    aggregateNodes.filter(node => node.data.qa === "question")
+        .append("rect")
+        .attr("class", "aggregate-outline")
+        .attr("x", -innerRadius)
+        .attr("y", -innerRadius)
+        .attr("width", innerRadius * 2)
+        .attr("height", innerRadius * 2);
+
+    nodes.selectAll<SVGCircleElement | SVGRectElement, d3.HierarchyPointNode<ArenaTree>>("circle, rect")
+        .attr("fill", "none")
+        .attr("stroke", node => playerColors[node.data.op])
+        .attr("stroke-width", 1.5);
     nodes.append("text")
-        .attr("y", -12)
+        .attr("y", 0)
+        .attr("dominant-baseline", "middle")
         .attr("text-anchor", "middle")
-        .attr("font-size", 13)
+        .attr("font-family", fontFamily)
+        .attr("font-size", fontSize)
         .text(node => node.data.label);
+
+    const legend = svg.append("g")
+        .attr("class", "arena-legend")
+        .attr("transform", `translate(${center + width / 2 - 300},${height - margin - legendHeight + 16})`)
+        .attr("font-family", fontFamily)
+        .attr("font-size", 12);
+
+    legend.append("rect")
+        .attr("x", 0)
+        .attr("y", -5)
+        .attr("width", 10)
+        .attr("height", 10);
+    legend.append("circle")
+        .attr("cx", 103)
+        .attr("r", 5);
+    for (const radius of [6, 3]) {
+        legend.append("circle")
+            .attr("cx", 196)
+            .attr("r", radius);
+        legend.append("rect")
+            .attr("x", 216 - radius)
+            .attr("y", -radius)
+            .attr("width", radius * 2)
+            .attr("height", radius * 2);
+    }
+    legend.selectAll("rect, circle")
+        .attr("fill", "none")
+        .attr("stroke", "#555")
+        .attr("stroke-width", 1.5);
+    legend.selectAll("text")
+        .data([
+            { x: 16, label: "Questions" },
+            { x: 114, label: "Answers" },
+            { x: 230, label: "Aggregate" },
+        ])
+        .join("text")
+        .attr("x", entry => entry.x)
+        .attr("dominant-baseline", "middle")
+        .text(entry => entry.label);
+
+    const playerLegend = legend.selectAll("g.player-key")
+        .data<OP>(["proponent", "opponent"])
+        .join("g")
+        .attr("class", "player-key")
+        .attr("transform", (player, index) => `translate(${index * 98},22)`);
+    playerLegend.append("circle")
+        .attr("cx", 5)
+        .attr("r", 5)
+        .attr("fill", "none")
+        .attr("stroke", player => playerColors[player])
+        .attr("stroke-width", 1.5);
+    playerLegend.append("text")
+        .attr("x", 16)
+        .attr("dominant-baseline", "middle")
+        .text(player => player === "proponent" ? "Proponent" : "Opponent");
 
     return svg.node()!;
 }
