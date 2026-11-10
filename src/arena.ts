@@ -10,6 +10,7 @@ type Arena =
 // type ArenaKind = Arena["kind"];
 
 type ArenaId = number;
+type ArenaIds = [ArenaId] | [ArenaId | ArenaIds | undefined, ArenaId | ArenaIds | undefined];
 type ArenaString = {
     id?: ArenaId; // No id means operator or brackets
     string: string;
@@ -25,7 +26,7 @@ type ArenaTree = {
     children?: ArenaTree[],
     leaning?: Leaning,
     aggregate?: true,
-    id?: ArenaId;
+    ids?: ArenaIds;
     qa: QA;
     op: OP;
 };
@@ -70,6 +71,24 @@ export function getArenaColor(id: ArenaId): string {
     return palette[(id - 1) % palette.length];
 }
 
+export function getArenaColorStops(ids: ArenaIds): { offset: number; color: string }[] {
+    function getStops(part: ArenaId | ArenaIds | undefined, start: number, end: number): { offset: number; color: string }[] {
+        if (Array.isArray(part)) {
+            if (part.length === 1) {
+                return getStops(part[0], start, end);
+            }
+            const middle = (start + end) / 2;
+            return [
+                ...getStops(part[0], start, middle),
+                ...getStops(part[1], middle, end),
+            ];
+        }
+        const color = part === undefined ? "transparent" : getArenaColor(part);
+        return [{ offset: start, color }, { offset: end, color }];
+    }
+    return getStops(ids, 0, 1);
+}
+
 export function arenaToString(arena: Arena): ArenaString[] {
     switch (arena.kind) {
         case "UnitArena":
@@ -95,7 +114,7 @@ function complementOP(op: OP): OP {
 function complementTree(tree: ArenaTree): ArenaTree {
     return {
         label: tree.label,
-        id: tree.id,
+        ids: tree.ids,
         aggregate: tree.aggregate,
         qa: tree.qa,
         op: complementOP(tree.op),
@@ -113,9 +132,9 @@ function appendChild(tree: ArenaTree, child: ArenaTree) {
 export function arenaToTree(arena: Arena): ArenaTree {
     switch (arena.kind) {
         case "UnitArena":
-            return { label: "()", id: arena.id, qa: "answer", op: "proponent" };
+            return { label: "()", ids: [arena.id], qa: "answer", op: "proponent" };
         case "NatArena":
-            return { label: "n", id: arena.id, aggregate: true, qa: "answer", op: "proponent" };
+            return { label: "n", ids: [arena.id], aggregate: true, qa: "answer", op: "proponent" };
         case "FunctionArena":
             const fromTree = complementTree(arenaToTree(arena.parameter));
             const toTree = arenaToTree(arena.result);
@@ -134,6 +153,10 @@ export function arenaToTree(arena: Arena): ArenaTree {
             const rightTree = arenaToTree(arena.right);
             return {
                 label: `<${leftTree.label}, ${rightTree.label}>`,
+                ids: leftTree.ids === undefined && rightTree.ids === undefined ? undefined : [
+                    leftTree.ids?.length === 1 ? leftTree.ids[0] : leftTree.ids,
+                    rightTree.ids?.length === 1 ? rightTree.ids[0] : rightTree.ids,
+                ],
                 children: [...leftTree.children ?? [], ...rightTree.children ?? []],
                 qa: "answer",
                 op: "proponent",
@@ -155,6 +178,49 @@ function getChildren(root: ArenaTree): ArenaTree[] {
     }
     return children;
 }
+
+export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<ArenaTree>[], padding: number) {
+    function sourceIds(part: ArenaId | ArenaIds | undefined): ArenaId[] {
+        if (Array.isArray(part)) {
+            return part.flatMap(sourceIds);
+        }
+        return part === undefined ? [] : [part];
+    }
+
+    return layoutNodes
+        .filter(node => node.data.label !== "" && sourceIds(node.data.ids).length > 0)
+        .map(node => {
+            const ownedIds = new Set(sourceIds(node.data.ids));
+            const subtree: d3.HierarchyPointNode<ArenaTree>[] = [];
+
+            function visit(child: d3.HierarchyPointNode<ArenaTree>) {
+                const childIds = sourceIds(child.data.ids);
+                if (child.data.label === "" || childIds.length === 0 ||
+                    childIds.some(id => !ownedIds.has(id))) {
+                    return;
+                }
+                subtree.push(child);
+                child.children?.forEach(visit);
+            }
+
+            visit(node);
+            const x = d3.min(subtree, child => child.x)! - padding;
+            const y = d3.min(subtree, child => child.y)! - padding;
+
+            return {
+                ids: node.data.ids!,
+                x,
+                y,
+                width: d3.max(subtree, child => child.x)! + padding - x,
+                height: d3.max(subtree, child => child.y)! + padding - y,
+            };
+        })
+        .sort((first, second) =>
+            second.width * second.height - first.width * first.height
+        );
+}
+
+let nextVisualizationId = 1;
 
 export function visArena(arena: Arena) {
     const arenaTree = arenaToTree(arena);
@@ -188,25 +254,23 @@ export function visArena(arena: Arena) {
         .style("height", "auto");
 
     const padding = nodeRadius + 8;
-    const regions = layoutNodes
-        .filter(node => node.data.id !== undefined && node.data.label !== "")
-        .map(node => {
-            const subtree = node.descendants()
-                .filter(child => child.data.label !== "");
-            const x = d3.min(subtree, child => child.x)! - padding;
-            const y = d3.min(subtree, child => child.y)! - padding;
+    const regions = getArenaBackgroundRegions(layoutNodes, padding);
 
-            return {
-                id: node.data.id!,
-                x,
-                y,
-                width: d3.max(subtree, child => child.x)! + padding - x,
-                height: d3.max(subtree, child => child.y)! + padding - y,
-            };
-        })
-        .sort((first, second) =>
-            second.width * second.height - first.width * first.height
-        );
+    const gradientPrefix = `arena-background-${nextVisualizationId++}`;
+    const gradients = svg.append("defs")
+        .selectAll("linearGradient")
+        .data(regions)
+        .join("linearGradient")
+        .attr("id", (region, index) => `${gradientPrefix}-${index}`)
+        .attr("x1", "0%")
+        .attr("y1", "0%")
+        .attr("x2", "100%")
+        .attr("y2", "0%");
+    gradients.selectAll("stop")
+        .data(region => getArenaColorStops(region.ids))
+        .join("stop")
+        .attr("offset", stop => stop.offset)
+        .attr("stop-color", stop => stop.color);
 
     svg.append("g")
         .attr("class", "arena-backgrounds")
@@ -214,13 +278,13 @@ export function visArena(arena: Arena) {
         .selectAll("rect")
         .data(regions)
         .join("rect")
-        .attr("data-arena-id", region => region.id)
+        .attr("data-arena-ids", region => JSON.stringify(region.ids))
         .attr("x", region => region.x)
         .attr("y", region => region.y)
         .attr("width", region => region.width)
         .attr("height", region => region.height)
         .attr("rx", 8)
-        .attr("fill", region => getArenaColor(region.id));
+        .attr("fill", (region, index) => `url(#${gradientPrefix}-${index})`);
 
     const group = svg.append("g");
 

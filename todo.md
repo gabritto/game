@@ -8,7 +8,7 @@
 - [x] Outline hue depending on O/P
 - [x] Encode aggregated nodes
 - [] Background matching type strings
-- [] Figure out background when products e.g. `Nat x 1`
+- [x] Figure out background when products e.g. `Nat x 1`
 - [] Review the attribute -> channel encodings.
 - [] Parsing error display
 
