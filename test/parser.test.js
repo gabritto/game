@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { parseTerm, parseType } = await import("../dist/parser.js");
-const { arenaFromType, arenaToString, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions } = await import("../dist/arena.js");
+const { arenaFromType, arenaToString, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getArenaLabelParts } = await import("../dist/arena.js");
 
 test("builds an arena from parsed type text", () => {
   assert.deepEqual(arenaFromType(parseType("(nat x unit) -> nat")), {
@@ -45,6 +45,24 @@ test("keeps repeated arena strings distinct and punctuation unidentified", () =>
   assert.notEqual(getArenaColor(1), getArenaColor(2));
 });
 
+test("displays product arenas with the tensor product symbol", () => {
+  assert.deepEqual(arenaToString(arenaFromType(parseType("nat x unit"))), [
+    { string: "(" },
+    { string: "Nat", id: 1 },
+    { string: "\u2297" },
+    { string: "1", id: 2 },
+    { string: ")" },
+  ]);
+});
+
+test("uses distinguishable categorical backgrounds and cycles the palette", () => {
+  const palette = ["#91cef0", "#59c0a4", "#f5ed84", "#dea8c6"];
+  palette.forEach((color, index) => {
+    assert.equal(getArenaColor(index + 1), color);
+    assert.equal(getArenaColor(index + 1 + palette.length), color);
+  });
+});
+
 test("distinguishes Q/A and O/P roles for rendering", () => {
   const tree = arenaToTree(arenaFromType(parseType("nat -> unit")));
   const parameter = tree.children[0];
@@ -63,6 +81,52 @@ test("stores singleton and paired tree IDs in left-to-right order", () => {
   const tree = arenaToTree(arenaFromType(parseType("(nat x unit) -> nat")));
   assert.deepEqual(tree.children[0].ids, [1, 2]);
   assert.deepEqual(tree.children[0].children[0].ids, [3]);
+});
+
+test("adds ID subscripts only to metavariable labels", () => {
+  assert.deepEqual(getArenaLabelParts(arenaToTree(arenaFromType(parseType("nat")))), [
+    { text: "n" }, { text: "1", subscript: true },
+  ]);
+  assert.deepEqual(getArenaLabelParts(arenaToTree(arenaFromType(parseType("unit")))), [
+    { text: "()" },
+  ]);
+  assert.deepEqual(getArenaLabelParts(arenaToTree(arenaFromType(parseType("nat -> unit")))), [
+    { text: "*" },
+  ]);
+  assert.deepEqual(getArenaLabelParts({ label: "n", ids: [12] }), [
+    { text: "n" }, { text: "12", subscript: true },
+  ]);
+  assert.deepEqual(getArenaLabelParts({ label: "n" }), [{ text: "n" }]);
+});
+
+test("matches pair subscripts by position including units and missing IDs", () => {
+  const cases = [
+    ["unit x nat", [
+      { text: "<" }, { text: "()" }, { text: ", " },
+      { text: "n" }, { text: "2", subscript: true }, { text: ">" },
+    ]],
+    ["nat x unit", [
+      { text: "<" }, { text: "n" }, { text: "1", subscript: true },
+      { text: ", " }, { text: "()" }, { text: ">" },
+    ]],
+    ["(nat -> unit) x nat", [
+      { text: "<" }, { text: "*" }, { text: ", " },
+      { text: "n" }, { text: "3", subscript: true }, { text: ">" },
+    ]],
+  ];
+  for (const [source, expected] of cases) {
+    const tree = arenaToTree(arenaFromType(parseType(source)));
+    assert.deepEqual(getArenaLabelParts(tree), expected, source);
+  }
+});
+
+test("matches metavariable subscripts through nested paired IDs", () => {
+  for (const source of ["(nat x unit) x nat", "nat x (unit x nat)"]) {
+    const tree = arenaToTree(arenaFromType(parseType(source)));
+    const parts = getArenaLabelParts(tree);
+    assert.deepEqual(parts.filter(part => part.subscript).map(part => part.text), ["1", "3"]);
+    assert.equal(parts.filter(part => !part.subscript).map(part => part.text).join(""), tree.label);
+  }
 });
 
 test("splits paired background colors equally without blending", () => {

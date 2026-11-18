@@ -23,6 +23,13 @@ Language {
 	TermAtom = number          -- number
 	         | identifier      -- variable
 	         | "(" Term ")"  -- paren
+			 | "()" 		-- unit
+
+	TypingJudgment = TypingContext "|-" Term
+
+	TypingContext = ListOf<TypeBinding, ",">
+
+	TypeBinding = identifier ":" Type
 
 	identifier = ~keyword letter identifierPart*
 	identifierPart = alnum | "_"

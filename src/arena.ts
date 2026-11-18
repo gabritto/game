@@ -1,27 +1,31 @@
 import type { TypeNode } from "./parser.js";
 import * as d3 from "d3";
 
-type Arena =
+export type Arena =
 	| { kind: "UnitArena", id: ArenaId }
     | { kind: "NatArena", id: ArenaId }
     | { kind: "FunctionArena"; parameter: Arena; result: Arena } // TODO: add id here and below?
     | { kind: "ProductArena"; left: Arena; right: Arena }
-    
-// type ArenaKind = Arena["kind"];
 
-type ArenaId = number;
-type ArenaIds = [ArenaId] | [ArenaId | ArenaIds | undefined, ArenaId | ArenaIds | undefined];
+
+export type ArenaId = number;
+export type ArenaIds = [ArenaId] | [ArenaId | ArenaIds | undefined, ArenaId | ArenaIds | undefined];
 type ArenaString = {
     id?: ArenaId; // No id means operator or brackets
     string: string;
 };
 
-type Leaning = "left" | "right";
-type QA = "question" | "answer";
-type OP = "opponent" | "proponent";
+type ArenaLabelPart = {
+    text: string;
+    subscript?: boolean;
+};
+
+export type Leaning = "left" | "right";
+export type QA = "question" | "answer";
+export type OP = "opponent" | "proponent";
 
 // Each node is a move or metamove.
-type ArenaTree = {
+export type ArenaTree = {
     label: string,
     children?: ArenaTree[],
     leaning?: Leaning,
@@ -66,9 +70,12 @@ function stringToArenaString(str: string): ArenaString {
     return { string: str };
 }
 
+const backgroundPalette = d3.schemePastel2.filter(color =>
+    !["#cbd5e8"].includes(color)
+).map(color => d3.interpolateRgb("#fff", color)(0.6));
+
 export function getArenaColor(id: ArenaId): string {
-    const palette = d3.schemePastel2;
-    return palette[(id - 1) % palette.length];
+    return backgroundPalette[(id - 1) % backgroundPalette.length];
 }
 
 export function getArenaColorStops(ids: ArenaIds): { offset: number; color: string }[] {
@@ -98,7 +105,7 @@ export function arenaToString(arena: Arena): ArenaString[] {
         case "FunctionArena":
             return [stringToArenaString("("), ...arenaToString(arena.parameter), stringToArenaString("=>"), ...arenaToString(arena.result), stringToArenaString(")")];
         case "ProductArena":
-            return [stringToArenaString("("), ...arenaToString(arena.left), stringToArenaString("x"), ...arenaToString(arena.right), stringToArenaString(")")];
+            return [stringToArenaString("("), ...arenaToString(arena.left), stringToArenaString("\u2297"), ...arenaToString(arena.right), stringToArenaString(")")];
         default:
             throw new Error(`Unsupported arena: ${(arena as any).kind}`);
     }
@@ -167,13 +174,32 @@ export function arenaToTree(arena: Arena): ArenaTree {
     }
 }
 
+// === Arena Vis ===
+
+export function getArenaLabelParts(tree: Pick<ArenaTree, "label" | "ids">): ArenaLabelPart[] {
+    function positionalIds(part: ArenaId | ArenaIds | undefined): (ArenaId | undefined)[] {
+        return Array.isArray(part) ? part.flatMap(positionalIds) : [part];
+    }
+
+    const ids = positionalIds(tree.ids);
+    let position = 0;
+    return tree.label.split(/(n|\(\)|\*)/).filter(Boolean).flatMap((text): ArenaLabelPart[] => {
+        if (text !== "n" && text !== "()" && text !== "*") {
+            return [{ text }];
+        }
+        const id = ids[position++];
+        return text === "n" && id !== undefined ?
+            [{ text }, { text: String(id), subscript: true }] : [{ text }];
+    });
+}
+
 function getChildren(root: ArenaTree): ArenaTree[] {
     const children = root.children ?? [];
     // Force a single child to lean left or right.
-    if (root.leaning === "left" && children.length === 1) {
+    if (root.leaning === "left") {
         return [...children, { label: "", qa: "answer", op: "proponent" }];
     }
-    if (root.leaning === "right" && children.length === 1) {
+    if (root.leaning === "right") {
         return [{ label: "", qa: "answer", op: "proponent" }, ...children];
     }
     return children;
@@ -226,11 +252,11 @@ export function visArena(arena: Arena) {
     const arenaTree = arenaToTree(arena);
     const hierarchy = d3.hierarchy(arenaTree, getChildren);
     const nodeRadius = 40;
-    const fontSize = 13;
+    const fontSize = 20;
     const fontFamily = getComputedStyle(document.body).fontFamily;
     const playerColors: Record<OP, string> = {
-        proponent: d3.schemeCategory10[0],
-        opponent: d3.schemeCategory10[2],
+        proponent: "#0072b2",
+        opponent: "#d55e00",
     };
 
     const root = d3.tree<ArenaTree>()
@@ -256,8 +282,11 @@ export function visArena(arena: Arena) {
     const padding = nodeRadius + 8;
     const regions = getArenaBackgroundRegions(layoutNodes, padding);
 
-    const gradientPrefix = `arena-background-${nextVisualizationId++}`;
-    const gradients = svg.append("defs")
+    const visualizationId = nextVisualizationId++;
+    const gradientPrefix = `arena-background-${visualizationId}`;
+    const arrowMarkerId = `arena-edge-arrow-${visualizationId}`;
+    const defs = svg.append("defs");
+    const gradients = defs
         .selectAll("linearGradient")
         .data(regions)
         .join("linearGradient")
@@ -271,6 +300,19 @@ export function visArena(arena: Arena) {
         .join("stop")
         .attr("offset", stop => stop.offset)
         .attr("stop-color", stop => stop.color);
+
+    const arrowMarker = defs.append("marker")
+        .attr("id", arrowMarkerId)
+        .attr("viewBox", "0 -5 10 10")
+        .attr("refX", 9)
+        .attr("refY", 0)
+        .attr("markerWidth", 10)
+        .attr("markerHeight", 10)
+        .attr("markerUnits", "userSpaceOnUse")
+        .attr("orient", "auto");
+    arrowMarker.append("path")
+        .attr("d", "M0,-4L10,0L0,4Z")
+        .attr("fill", "#000");
 
     svg.append("g")
         .attr("class", "arena-backgrounds")
@@ -304,7 +346,9 @@ export function visArena(arena: Arena) {
             return `M${source.x + directionX * sourceOffset},${source.y + directionY * sourceOffset}` +
                 `L${target.x - directionX * targetOffset},${target.y - directionY * targetOffset}`;
         })
-        .attr("stroke", "#999")
+        .attr("stroke", "#000")
+        .attr("stroke-width", 2.5)
+        .attr("marker-end", `url(#${arrowMarkerId})`)
         .attr("fill", "none");
 
     const nodes = group.selectAll("g")
@@ -339,14 +383,19 @@ export function visArena(arena: Arena) {
     nodes.selectAll<SVGCircleElement | SVGRectElement, d3.HierarchyPointNode<ArenaTree>>("circle, rect")
         .attr("fill", "none")
         .attr("stroke", node => playerColors[node.data.op])
-        .attr("stroke-width", 1.5);
+        .attr("stroke-width", 2);
     nodes.append("text")
         .attr("y", 0)
         .attr("dominant-baseline", "middle")
         .attr("text-anchor", "middle")
         .attr("font-family", fontFamily)
         .attr("font-size", fontSize)
-        .text(node => node.data.label);
+        .selectAll("tspan")
+        .data(node => getArenaLabelParts(node.data))
+        .join("tspan")
+        .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
+        .attr("font-size", part => part.subscript ? "70%" : null)
+        .text(part => part.text);
 
     const legend = svg.append("g")
         .attr("class", "arena-legend")
@@ -375,7 +424,7 @@ export function visArena(arena: Arena) {
     legend.selectAll("rect, circle")
         .attr("fill", "none")
         .attr("stroke", "#555")
-        .attr("stroke-width", 1.5);
+        .attr("stroke-width", 2);
     legend.selectAll("text")
         .data([
             { x: 16, label: "Questions" },
@@ -397,7 +446,7 @@ export function visArena(arena: Arena) {
         .attr("r", 5)
         .attr("fill", "none")
         .attr("stroke", player => playerColors[player])
-        .attr("stroke-width", 1.5);
+        .attr("stroke-width", 2);
     playerLegend.append("text")
         .attr("x", 16)
         .attr("dominant-baseline", "middle")

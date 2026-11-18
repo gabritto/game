@@ -9,6 +9,7 @@ export type TypeNode =
 
 export type TermNode =
 	| { kind: "NumberLiteral"; value: number }
+	| { kind: "UnitLiteral" }
 	| { kind: "Variable"; name: string }
 	| {
 			kind: "Lambda";
@@ -18,6 +19,15 @@ export type TermNode =
 		}
 	| { kind: "Application"; callee: TermNode; argument: TermNode }
 	| { kind: "Addition"; left: TermNode; right: TermNode };
+
+export type TypingJudgment = {
+	context: ContextNode;
+	term: TermNode;
+};
+
+export type ContextNode = {
+	bindings: [string, TypeNode][]
+};
 
 export const languageGrammar = ohm.grammar(grammarSource);
 
@@ -86,6 +96,29 @@ const semantics = languageGrammar
 		TermAtom_paren(_open, term, _close) {
 			return term.toTerm();
 		},
+		TermAtom_unit(_unit) {
+			return {
+				kind: "UnitLiteral",
+			};
+		},
+	})
+	.addOperation<TypingJudgment>("toTypingJudgment", {
+		TypingJudgment(context, _turnstile, term) {
+			return {
+				context: context.toContext(),
+				term: term.toTerm(),
+			};
+		},
+	})
+	.addOperation<ContextNode>("toContext", {
+		TypingContext(bindings) {
+			return {
+				bindings: bindings.asIteration().children.map(binding => {
+					const [name, _colon, type] = binding.children;
+					return [name.sourceString, type.toType()];
+				}),
+			};
+		},
 	});
 
 export function parseType(source: string): TypeNode {
@@ -102,4 +135,12 @@ export function parseTerm(source: string): TermNode {
 		throw new SyntaxError(match.message);
 	}
 	return semantics(match).toTerm();
+}
+
+export function parseTypingJudgment(source: string): TypingJudgment {
+	const match = languageGrammar.match(source, "TypingJudgment");
+	if (match.failed()) {
+		throw new SyntaxError(match.message);
+	}
+	return semantics(match).toTypingJudgment();
 }
