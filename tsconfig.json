@@ -9,7 +9,8 @@
     "outDir": "dist",
     "strict": true,
     "isolatedModules": true,
-    "noEmitOnError": true
+    "noEmitOnError": true,
+    "rewriteRelativeImportExtensions": true,
   },
   "include": ["src/**/*.ts"]
 }

@@ -17,7 +17,7 @@
 - [] Aggregation: display it like a stack of squares or circles instead of double outline
 
 ## Strategies
-
+- [] Show subscripts in metavariable label moves from copyIDs
 - [] Separate specific from aggregate
 - [] Decide on highlighting: remove yellow from background pallette?
 - [] Maybe only show background highlighting on hover? To avoid having too much information displayed at once.

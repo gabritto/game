@@ -8,7 +8,7 @@ export type Arena =
     | { kind: "ProductArena"; left: Arena; right: Arena }
 
 
-export type ArenaId = number;
+export type ArenaId = number; // Basic arena id
 export type ArenaIds = [ArenaId] | [ArenaId | ArenaIds | undefined, ArenaId | ArenaIds | undefined];
 type ArenaString = {
     id?: ArenaId; // No id means operator or brackets
@@ -28,9 +28,9 @@ export type OP = "opponent" | "proponent";
 export type ArenaTree = {
     label: string,
     children?: ArenaTree[],
-    leaning?: Leaning,
+    leaning?: Leaning, // Used for display
     aggregate?: true,
-    ids?: ArenaIds;
+    ids?: ArenaIds; // Basic arena ids the move belongs to
     qa: QA;
     op: OP;
 };
@@ -120,7 +120,7 @@ function complementOP(op: OP): OP {
     return op === "opponent" ? "proponent" : "opponent";
 }
 
-function complementTree(tree: ArenaTree): ArenaTree {
+export function complementTree(tree: ArenaTree): ArenaTree {
     return {
         label: tree.label,
         ids: tree.ids,

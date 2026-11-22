@@ -1,6 +1,6 @@
-import type { TermNode, TypeNode, TypingJudgment, ContextNode } from "./parser.js";
+import type { TermNode, TypeNode, TypingJudgment, ContextNode } from "./parser.ts";
 import * as d3 from "d3";
-import { ArenaTree, Arena, arenaFromType, arenaToTree, unitLabel, getArenaLabelParts, arenaToString }  from "./arena.js";
+import { type ArenaTree, type Arena, arenaFromType, arenaToTree, unitLabel, getArenaLabelParts, arenaToString, complementTree, ArenaIds }  from "./arena.ts";
 import { convertProcessSignalToExitCode } from "util";
 
 
@@ -143,7 +143,7 @@ function termToString(term: Term): string {
         case "Lambda":
             return `(λ${term.parameter}: ${typeToString(term.parameterType)}. ${termToString(term.body)})`;
         case "UnitLiteral":
-            return "unit";
+            return "()";
         case "Addition":
             return `(${termToString(term.left)} + ${termToString(term.right)})`;
         default:
@@ -167,13 +167,14 @@ export function typedTermToRecursiveStrategyString(typedTerm: TypedTerm): string
 export function arenaStrings(typedTerm: TypedTerm): [string, string] {
     const arenas = getArenas(typedTerm);
     return [
-        arenaToString(arenas.from).map(part => part.string).join(),
-        arenaToString(arenas.to).map(part => part.string).join()];
+        arenaToString(arenas.from).map(part => part.string).join(""),
+        arenaToString(arenas.to).map(part => part.string).join("")];
 }
 
 type sequenceNode = {
     // TODO: should probably keep a reference to the actual node in one of the arena graphs so we can reconstruct the subtree appropriately
     label: string;
+    copyIds?: ArenaIds; // Copycat: override ids; to be used for matching metavariables
     node: ArenaTree;
     back_edge?: number; // Needed for displaying the back edges
 };
@@ -182,7 +183,7 @@ type sequence = sequenceNode[];
 
 function sequencesFromTerm(typedTerm: TypedTerm): sequence[] {
     const contextArena = arenaFromType(typedTerm.contextType);
-    const contextArenaTree = arenaToTree(contextArena);
+    const contextArenaTree = complementTree(arenaToTree(contextArena));
     const resultArena = arenaFromType(typedTerm.type);
     const resultArenaTree = arenaToTree(resultArena);
     const term = typedTerm.term;
@@ -192,18 +193,57 @@ function sequencesFromTerm(typedTerm: TypedTerm): sequence[] {
         case "UnitLiteral":
             return sequencesFromUnit(contextArenaTree, resultArenaTree);
         case "Variable":
-            return sequencesFromVariable(term.name, contextArenaTree, resultArenaTree);
+            return sequencesFromVariable(term.name, typedTerm.context, contextArenaTree, resultArenaTree);
+        case "Lambda":
+            return sequencesFromLambda();
     }
     throw new Error("TODO");
 }
 
-// [[ .. x: t .. |- x ]]
-function sequencesFromVariable(name: string, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence[] {
-
+function sequencesFromLambda(): sequence[] {
+    // TODO: frame this in terms of currying operator for each sequence...
+    throw new Error("TODO");
 }
 
-function copycatSequence(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence {
+
+// [[ .. x: t .. |- x ]]
+function sequencesFromVariable(name: string, context: Context, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence[] {
+    console.log("blah");
+    const entries =  Array.from(context.entries());
+    const index = entries.findLastIndex(([key, _]) => key === name);
+    const [, variableTypeNode] = entries[index];
+    const variableArena = complementTree(arenaToTree(arenaFromType(variableTypeNode)));
+    const originalSequences = copycatSequences(variableArena, resultArenaTree);
+    for (const seq of originalSequences) {
+        if (seq.length === 0) continue;
+        const first = seq[0];
+        // TODO: deaggregation?
+        const productLabelParts = parsePairLabel(contextArenaTree.label);
+        productLabelParts[index + 1] = first.label;
+        const newLabel = productLabelParts.reduce((acc, part) => `<${acc}, ${part}>`);
+        const newFirst = { label: newLabel, node: contextArenaTree };
+        seq[0] = newFirst;
+    }
+    return originalSequences;
+}
+
+export function parsePairLabel(label: string): string[] {
+    if (label.startsWith("<") && label.endsWith(">")) {
+        label = label.slice(1, -1); // Remove <_>
+        const commaIndex = label.lastIndexOf(",");
+        return [...parsePairLabel(label.slice(0, commaIndex)), label.slice(commaIndex + 1)];
+    }
+    return [label];
+}
+
+function copycatSequences(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence[] {
     const seq: sequence = [];
+    // Fake node representing the initial move in the arenas.
+    const from: ArenaTree = { label: "", children: [contextArenaTree], op: "proponent", qa: "question" };
+    const to: ArenaTree = { label: "", children: [resultArenaTree], op: "opponent", qa: "question" };
+    const arenas: Arenas = { from, to };
+    const lastMove: LastMove = { from: undefined, to: undefined };
+    return copycatWorker(arenas, "from", seq, lastMove);
 }
 
 type arenaKind = "to" | "from";
@@ -214,16 +254,21 @@ type Arenas = {
     [kind in arenaKind]: ArenaTree;
 }
 
-function copycatWorker(arenas: Arenas, arenaKind: "to" | "from", seq: sequence, lastMove: LastMove): sequence[] {
+function copycatWorker(
+    arenas: Arenas,
+    arenaKind: "to" | "from",
+    seq: sequence,
+    lastMove: LastMove,
+): sequence[] {
     if (seq.length % 2 === 0) { // Even: Opponent picks every possible move.
         const arena = arenas[arenaKind];
-        if (!!(arena.children?.length)) { // No more moves.
+        if (!(arena.children?.length)) { // No more moves.
             return [seq];
         }
         const result = [];
         for (const child of arena.children!) {
-            lastMove = { ...lastMove, [arenaKind]: seq.length > 0 ? seq.length - 1 : undefined };
             const acc: sequence = [...seq, { label: child.label, node: child, back_edge: seq.length > 0 ? seq.length - 1 : undefined }];
+            lastMove = { ...lastMove, [arenaKind]: seq.length > 0 ? seq.length - 1 : undefined };
             arenas = { ...arenas, [arenaKind]: child };
             result.push(...copycatWorker(arenas, arenaKind === "to" ? "from" : "to", acc, lastMove));
         }
@@ -233,13 +278,21 @@ function copycatWorker(arenas: Arenas, arenaKind: "to" | "from", seq: sequence, 
     const arena = arenas[arenaKind];
     const otherArenaKind = arenaKind === "to" ? "from" : "to";
     const otherArena = arenas[otherArenaKind];
-    for (const child of otherArena.children!) {
+    for (const child of arena.children!) {
         if (child.label === otherArena.label) {
-            // TODO: here: use this move;
-            throw new Error("HERE: unimplemented");
+            const acc: sequence = [...seq,
+                {
+                    label: child.label,
+                    node: child,
+                    back_edge: lastMove[arenaKind],
+                    copyIds: otherArena.ids,
+                }];
+            lastMove = { ...lastMove, [arenaKind]: seq.length > 0 ? seq.length - 1 : undefined };
+            arenas = { ...arenas, [arenaKind]: child };
+            return copycatWorker(arenas, arenaKind, acc, lastMove);
         }
     }
-    
+    throw new Error("No matching move found in the other arena.");
 }
 
 // [[|- n]]
