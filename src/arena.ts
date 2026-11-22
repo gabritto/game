@@ -35,6 +35,8 @@ export type ArenaTree = {
     op: OP;
 };
 
+export const unitLabel = "*";
+
 // === Arena ===
 
 export function arenaFromType(type: TypeNode): Arena {
@@ -103,7 +105,7 @@ export function arenaToString(arena: Arena): ArenaString[] {
         case "NatArena":
             return [{ string: "Nat", id: arena.id }];
         case "FunctionArena":
-            return [stringToArenaString("("), ...arenaToString(arena.parameter), stringToArenaString("=>"), ...arenaToString(arena.result), stringToArenaString(")")];
+            return [stringToArenaString("("), ...arenaToString(arena.parameter), stringToArenaString("\u21D2"), ...arenaToString(arena.result), stringToArenaString(")")];
         case "ProductArena":
             return [stringToArenaString("("), ...arenaToString(arena.left), stringToArenaString("\u2297"), ...arenaToString(arena.right), stringToArenaString(")")];
         default:
@@ -139,7 +141,7 @@ function appendChild(tree: ArenaTree, child: ArenaTree) {
 export function arenaToTree(arena: Arena): ArenaTree {
     switch (arena.kind) {
         case "UnitArena":
-            return { label: "()", ids: [arena.id], qa: "answer", op: "proponent" };
+            return { label: unitLabel, ids: [arena.id], qa: "answer", op: "proponent" };
         case "NatArena":
             return { label: "n", ids: [arena.id], aggregate: true, qa: "answer", op: "proponent" };
         case "FunctionArena":
@@ -149,7 +151,7 @@ export function arenaToTree(arena: Arena): ArenaTree {
             fromTree.leaning = "right";
             fromTree.qa = "question";
             return {
-                label: "*",
+                label: unitLabel,
                 children: [fromTree],
                 leaning: "left",
                 qa: "answer",
@@ -189,7 +191,7 @@ export function getArenaLabelParts(tree: Pick<ArenaTree, "label" | "ids">): Aren
         }
         const id = ids[position++];
         return text === "n" && id !== undefined ?
-            [{ text }, { text: String(id), subscript: true }] : [{ text }];
+            [{ text }, { text: `${id}`, subscript: true }] : [{ text }];
     });
 }
 

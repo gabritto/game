@@ -1,6 +1,7 @@
 import type { TermNode, TypeNode, TypingJudgment, ContextNode } from "./parser.js";
 import * as d3 from "d3";
-import { ArenaTree, Arena, arenaFromType }  from "./arena.js";
+import { ArenaTree, Arena, arenaFromType, arenaToTree, unitLabel, getArenaLabelParts, arenaToString }  from "./arena.js";
+import { convertProcessSignalToExitCode } from "util";
 
 
 type Type = TypeNode;
@@ -24,7 +25,8 @@ function contextToType(context: ContextNode): Type {
 }
 
 type TypedTerm = {
-    context: Type;
+    context: Context;
+    contextType: Type;
     term: Term;
     type: Type;
 }
@@ -89,6 +91,15 @@ function typeCheck(context: Context, term: Term): Result {
     }
 }
 
+export function typingJudgmentToTypedTerm(judgment: TypingJudgment): TypedTerm {
+    const [context, term] = judgmentToContextAndTerm(judgment);
+    const type = typeCheck(context, term);
+    if (type.kind === "error") {
+        throw new Error(type.message);
+    }
+    return { context: context, contextType: contextToType(judgment.context), term, type: type.type };
+}
+
 // === Arenas ===
 
 type StrategyArenas = {
@@ -98,7 +109,7 @@ type StrategyArenas = {
 
 // TODO: getArenaTrees?
 function getArenas(typedTerm: TypedTerm): StrategyArenas {
-    return { from: arenaFromType(typedTerm.type), to: arenaFromType(typedTerm.type) };
+    return { from: arenaFromType(typedTerm.contextType), to: arenaFromType(typedTerm.type) };
 }
 
 // === Strategy strings ===
@@ -116,25 +127,135 @@ function typeToString(type: Type): string {
     }
 }
 
-function typedTermToStrategyString(typedTerm: TypedTerm): string {
+// TODO: should return string parts for types w/ id and all
+function contextToString(context: Context): string {
+    return Array.from(context.entries().map(([variable, type]) => `${variable}: ${typeToString(type)}`)).join(", ");
+}
+
+function termToString(term: Term): string {
+    switch (term.kind) {
+        case "NumberLiteral":
+            return term.value.toString();
+        case "Variable":
+            return term.name;
+        case "Application":
+            return `(${termToString(term.callee)} ${termToString(term.argument)})`;
+        case "Lambda":
+            return `(λ${term.parameter}: ${typeToString(term.parameterType)}. ${termToString(term.body)})`;
+        case "UnitLiteral":
+            return "unit";
+        case "Addition":
+            return `(${termToString(term.left)} + ${termToString(term.right)})`;
+        default:
+            return assertNever(term);
+    }
+}
+
+function assertNever(x: never): never {
+    throw new Error("Didn't expect to get here");
+}
+
+export function typedTermToStrategyString(typedTerm: TypedTerm): string {
+    return `\u{27E6} ${contextToString(typedTerm.context)} \u{22A2} ${termToString(typedTerm.term)} : ${typeToString(typedTerm.type)} \u{27E7}`;
+}
+
+export function typedTermToRecursiveStrategyString(typedTerm: TypedTerm): string {
     throw new Error("TODO");
+}
+
+// TEMPORARY: Should return arena strings
+export function arenaStrings(typedTerm: TypedTerm): [string, string] {
+    const arenas = getArenas(typedTerm);
+    return [
+        arenaToString(arenas.from).map(part => part.string).join(),
+        arenaToString(arenas.to).map(part => part.string).join()];
 }
 
 type sequenceNode = {
     // TODO: should probably keep a reference to the actual node in one of the arena graphs so we can reconstruct the subtree appropriately
     label: string;
-    back_edge?: number; // Needed for displaying the back edges?
+    node: ArenaTree;
+    back_edge?: number; // Needed for displaying the back edges
 };
 
 type sequence = sequenceNode[];
 
 function sequencesFromTerm(typedTerm: TypedTerm): sequence[] {
-    const contextArenaTree = 1;
+    const contextArena = arenaFromType(typedTerm.contextType);
+    const contextArenaTree = arenaToTree(contextArena);
+    const resultArena = arenaFromType(typedTerm.type);
+    const resultArenaTree = arenaToTree(resultArena);
     const term = typedTerm.term;
     switch (term.kind) {
         case "NumberLiteral":
+            return sequencesFromLiteral(term.value, contextArenaTree, resultArenaTree);
+        case "UnitLiteral":
+            return sequencesFromUnit(contextArenaTree, resultArenaTree);
+        case "Variable":
+            return sequencesFromVariable(term.name, contextArenaTree, resultArenaTree);
     }
     throw new Error("TODO");
+}
+
+// [[ .. x: t .. |- x ]]
+function sequencesFromVariable(name: string, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence[] {
+
+}
+
+function copycatSequence(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence {
+    const seq: sequence = [];
+}
+
+type arenaKind = "to" | "from";
+type LastMove = {
+    [kind in arenaKind]: number | undefined;
+}
+type Arenas = {
+    [kind in arenaKind]: ArenaTree;
+}
+
+function copycatWorker(arenas: Arenas, arenaKind: "to" | "from", seq: sequence, lastMove: LastMove): sequence[] {
+    if (seq.length % 2 === 0) { // Even: Opponent picks every possible move.
+        const arena = arenas[arenaKind];
+        if (!!(arena.children?.length)) { // No more moves.
+            return [seq];
+        }
+        const result = [];
+        for (const child of arena.children!) {
+            lastMove = { ...lastMove, [arenaKind]: seq.length > 0 ? seq.length - 1 : undefined };
+            const acc: sequence = [...seq, { label: child.label, node: child, back_edge: seq.length > 0 ? seq.length - 1 : undefined }];
+            arenas = { ...arenas, [arenaKind]: child };
+            result.push(...copycatWorker(arenas, arenaKind === "to" ? "from" : "to", acc, lastMove));
+        }
+        return result;
+    }
+    // Odd: Proponent copies last move in the other arena.
+    const arena = arenas[arenaKind];
+    const otherArenaKind = arenaKind === "to" ? "from" : "to";
+    const otherArena = arenas[otherArenaKind];
+    for (const child of otherArena.children!) {
+        if (child.label === otherArena.label) {
+            // TODO: here: use this move;
+            throw new Error("HERE: unimplemented");
+        }
+    }
+    
+}
+
+// [[|- n]]
+function sequencesFromLiteral(value: number, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence[] {
+    const seq: sequence = [];
+    seq.push({ label: contextArenaTree.label, node: contextArenaTree });
+    seq.push({ label: `${value}`, node: resultArenaTree }); // TODO: this will require deaggregation
+    return [seq];
+}
+
+// [[|- ()]]
+function sequencesFromUnit(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence[] {
+    const seq: sequence = [];
+    seq.push({ label: contextArenaTree.label, node: contextArenaTree });
+    seq.push({ label: unitLabel, node: resultArenaTree });
+    return [seq];
 }
 
 // TODO: use below so that we take ArenaTree as base, and extend it with additional properties for strategy representation
@@ -151,6 +272,106 @@ function blahERASETHIS(a: ArenaETree) {
     a.children?.forEach(blahERASETHIS);
 }
 
+type PositionedSequenceNode = sequenceNode & { row: number; index: number; x: number; y: number };
 
-function visStrategy() {}
+let nextStrategyVisualizationId = 1;
+
+export function visStrategy(typedTerm: TypedTerm) {
+    const sequences = sequencesFromTerm(typedTerm);
+    const nodeRadius = 28;
+    const horizontalGap = 112;
+    const rowGap = 132;
+    const margin = nodeRadius + 24;
+    const maxSequenceLength = d3.max(sequences, sequence => sequence.length) ?? 0;
+    const width = Math.max(320, margin * 2 + Math.max(0, maxSequenceLength - 1) * horizontalGap);
+    const height = Math.max(160, margin * 2 + Math.max(0, sequences.length - 1) * rowGap);
+    const playerColors: Record<ArenaTree["op"], string> = {
+        proponent: "#0072b2",
+        opponent: "#d55e00",
+    };
+    const svg = d3.create("svg")
+        .attr("viewBox", `0 0 ${width} ${height}`)
+        .attr("width", width)
+        .attr("height", height)
+        .attr("role", "img")
+        .attr("aria-label", "Strategy sequences")
+        .style("max-width", "100%")
+        .style("height", "auto");
+
+    const arrowMarkerId = `strategy-edge-arrow-${nextStrategyVisualizationId++}`;
+    const defs = svg.append("defs");
+    defs.append("marker")
+        .attr("id", arrowMarkerId)
+        .attr("viewBox", "0 -5 10 10")
+        .attr("refX", 9)
+        .attr("refY", 0)
+        .attr("markerWidth", 10)
+        .attr("markerHeight", 10)
+        .attr("markerUnits", "userSpaceOnUse")
+        .attr("orient", "auto")
+        .append("path")
+        .attr("d", "M0,-4L10,0L0,4Z")
+        .attr("fill", "#555");
+
+    const positionedSequences: PositionedSequenceNode[][] = sequences.map((sequence, row) => sequence.map((node, index) => ({
+        ...node,
+        row,
+        index,
+        x: margin + index * horizontalGap,
+        y: margin + row * rowGap,
+    })));
+    const backEdges = positionedSequences.flatMap(sequence =>
+        sequence.flatMap(node => {
+            const target = node.back_edge === undefined ? undefined : sequence[node.back_edge];
+            return target ? [{ source: node, target }] : [];
+        })
+    );
+
+    svg.append("g")
+        .attr("class", "strategy-back-edges")
+        .selectAll("path")
+        .data(backEdges)
+        .join("path")
+        .attr("d", ({ source, target }) => {
+            const direction = source.x >= target.x ? -1 : 1;
+            const startX = source.x - direction * nodeRadius * 0.7;
+            const endX = target.x + direction * nodeRadius * 0.7;
+            const controlY = Math.min(source.y, target.y) - rowGap * 0.38;
+            return `M${startX},${source.y}C${startX},${controlY} ${endX},${controlY} ${endX},${target.y}`;
+        })
+        .attr("fill", "none")
+        .attr("stroke", "#555")
+        .attr("stroke-width", 2)
+        .attr("stroke-dasharray", "5 4")
+        .attr("marker-end", `url(#${arrowMarkerId})`);
+
+    const nodes = svg.append("g")
+        .attr("class", "strategy-nodes")
+        .selectAll<SVGGElement, PositionedSequenceNode>("g")
+        .data(positionedSequences.flat())
+        .join("g")
+        .attr("transform", node => `translate(${node.x},${node.y})`);
+
+    nodes.filter(node => node.node.qa === "answer")
+        .append("circle")
+        .attr("r", nodeRadius);
+    nodes.filter(node => node.node.qa === "question")
+        .append("rect")
+        .attr("x", -nodeRadius)
+        .attr("y", -nodeRadius)
+        .attr("width", nodeRadius * 2)
+        .attr("height", nodeRadius * 2);
+    nodes.selectAll<SVGCircleElement | SVGRectElement, PositionedSequenceNode>("circle, rect")
+        .attr("fill", "white")
+        .attr("stroke", node => playerColors[node.node.op])
+        .attr("stroke-width", 2);
+    nodes.append("text")
+        .attr("dominant-baseline", "middle")
+        .attr("text-anchor", "middle")
+        .attr("font-family", getComputedStyle(document.body).fontFamily)
+        .attr("font-size", 16)
+        .text(node => node.label);
+
+    return svg.node()!;
+}
 

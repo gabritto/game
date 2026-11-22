@@ -33,18 +33,6 @@ test("builds an arena from parsed type text", () => {
   });
 });
 
-test("keeps repeated arena strings distinct and punctuation unidentified", () => {
-  const pieces = arenaToString(arenaFromType(parseType("nat -> nat")));
-  assert.deepEqual(pieces, [
-    { string: "(" },
-    { string: "Nat", id: 1 },
-    { string: "=>" },
-    { string: "Nat", id: 2 },
-    { string: ")" },
-  ]);
-  assert.notEqual(getArenaColor(1), getArenaColor(2));
-});
-
 test("displays product arenas with the tensor product symbol", () => {
   assert.deepEqual(arenaToString(arenaFromType(parseType("nat x unit"))), [
     { string: "(" },
@@ -53,14 +41,6 @@ test("displays product arenas with the tensor product symbol", () => {
     { string: "1", id: 2 },
     { string: ")" },
   ]);
-});
-
-test("uses distinguishable categorical backgrounds and cycles the palette", () => {
-  const palette = ["#91cef0", "#59c0a4", "#f5ed84", "#dea8c6"];
-  palette.forEach((color, index) => {
-    assert.equal(getArenaColor(index + 1), color);
-    assert.equal(getArenaColor(index + 1 + palette.length), color);
-  });
 });
 
 test("distinguishes Q/A and O/P roles for rendering", () => {

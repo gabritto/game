@@ -13,6 +13,8 @@
 - [] Review the attribute -> channel encodings.
 - [] Review for interference.
 - [] Parsing error display
+- [] In e.g. nat -> nat, make sure the right "nat" arena is to the right of the root *
+- [] Aggregation: display it like a stack of squares or circles instead of double outline
 
 ## Strategies
 
@@ -23,4 +25,7 @@
 - [] Copycat/projection
 - [] Composition
 - [] Pairing
+
+## Misc
+- [] Use Abramsky & McCusker's equivalent presentation of CBV game semantics
 
