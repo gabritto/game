@@ -1,4 +1,4 @@
-import { arenaFromType, arenaToString, getArenaColor, visArena } from "./arena.js";
+import { arenaFromType, arenaToStringAndTree, getArenaColor, indexArenaStringPaths, visArena } from "./arena.js";
 import { parseType } from "./parser.js";
 
 const form = document.querySelector<HTMLFormElement>("#arena-form");
@@ -12,21 +12,24 @@ if (!form || !typeInput || !errorMessage || !container) {
 const renderArena = () => {
     try {
         const arena = arenaFromType(parseType(typeInput.value));
+        const { arenaString, arenaTree } = arenaToStringAndTree(arena);
+        const paths = indexArenaStringPaths(arenaString);
         const title = document.createElement("h2");
         title.id = "arena-title";
-        for (const piece of arenaToString(arena)) {
-            if (piece.id === undefined) {
+        for (const piece of arenaString) {
+            const id = piece.path === undefined ? undefined : paths.getId(piece.path);
+            if (id === undefined) {
                 title.append(document.createTextNode(piece.string));
                 continue;
             }
             const span = document.createElement("span");
             span.className = "arena-highlight";
-            span.dataset.arenaId = String(piece.id);
-            span.style.backgroundColor = getArenaColor(piece.id);
+            span.dataset.arenaPath = JSON.stringify(piece.path);
+            span.style.backgroundColor = getArenaColor(id);
             span.textContent = piece.string;
             title.append(span);
         }
-        container.replaceChildren(title, visArena(arena));
+        container.replaceChildren(title, visArena(arenaTree, arenaString, paths));
         typeInput.removeAttribute("aria-invalid");
         errorMessage.textContent = "";
         errorMessage.hidden = true;

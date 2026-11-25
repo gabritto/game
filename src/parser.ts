@@ -7,6 +7,8 @@ export type TypeNode =
 	| { kind: "FunctionType"; parameter: TypeNode; result: TypeNode }
 	| { kind: "ProductType"; left: TypeNode; right: TypeNode };
 
+export type FunctionType = { kind: "FunctionType"; parameter: TypeNode; result: TypeNode };
+
 export type TermNode =
 	| { kind: "NumberLiteral"; value: number }
 	| { kind: "UnitLiteral" }

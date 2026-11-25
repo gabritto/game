@@ -1,25 +1,30 @@
-import type { TermNode, TypeNode, TypingJudgment, ContextNode } from "./parser.ts";
+import type { TermNode, TypeNode, TypingJudgment, ContextNode, FunctionType } from "./parser.ts";
 import * as d3 from "d3";
-import { type ArenaTree, type Arena, arenaFromType, arenaToTree, unitLabel, getArenaLabelParts, arenaToString, complementTree, ArenaIds }  from "./arena.ts";
-import { convertProcessSignalToExitCode } from "util";
+import { type ArenaTree, type Arena, arenaFromType, arenaToTree, unitLabel, arenaToStringAndTree, ArenaPath }  from "./arena.ts";
+import { assertNever } from "./utils.ts";
+import { th } from "zod/v4/locales/index.js";
 
 
 type Type = TypeNode;
-type Context = Map<string, Type>;
+type Context = [string, Type][];
 type Term = TermNode;
 
 // === Context ===
 
 function judgmentToContextAndTerm(judgment: TypingJudgment): [Context, Term] {
-    const context: Context = new Map();
+    const context: Context = [];
     for (const [name, type] of judgment.context.bindings) {
-        context.set(name, type);
+        context.push([name, type]);
     }
     return [context, judgment.term];
 }
 
-function contextToType(context: ContextNode): Type {
-    return context.bindings.reduce<Type>(
+function contextNodeToType(context: ContextNode): Type {
+    return contextToType(context.bindings);
+}
+
+function contextToType(context: Context): Type {
+    return context.reduce<Type>(
         (contextType, [, type]) => ({ kind: "ProductType", left: contextType, right: type }),
     { kind: "UnitType" });
 }
@@ -41,6 +46,14 @@ type Result = {
     type: Type;
 };
 
+function getFromContext(context: Context, name: string): Type | undefined {
+    for (let i = context.length - 1; i >= 0; i--) {
+        const [key, type] = context[i];
+        if (key === name) return type;
+    }
+    return undefined;
+}
+
 function typeCheck(context: Context, term: Term): Result {
     switch (term.kind) {
         case "NumberLiteral":
@@ -48,8 +61,9 @@ function typeCheck(context: Context, term: Term): Result {
         case "UnitLiteral":
             return { kind: "ok", type: { kind: "UnitType" } };
         case "Variable":
-            if (context.has(term.name)) {
-                return { kind: "ok", type: context.get(term.name)! };
+            const typeFromContext = getFromContext(context, term.name);
+            if (typeFromContext) {
+                return { kind: "ok", type: typeFromContext };
             } else {
                 return { kind: "error", message: `Unbound variable: ${term.name}` };
             }
@@ -64,15 +78,10 @@ function typeCheck(context: Context, term: Term): Result {
                 return { kind: "error", message: `Expected both operands of addition to be NatType, got ${leftType.type.kind} and ${rightType.type.kind}` };
             }
         case "Lambda":
-            const oldValue = context.get(term.parameter);
-            context.set(term.parameter, term.parameterType);
+            context.push([term.parameter, term.parameterType]);
             const bodyType = typeCheck(context, term.body);
             if (bodyType.kind === "error") return bodyType;
-            if (oldValue !== undefined) {
-                context.set(term.parameter, oldValue);
-            } else {
-                context.delete(term.parameter);
-            }
+            context.pop();
             return { kind: "ok", type: { kind: "FunctionType", parameter: term.parameterType, result: bodyType.type } };
         case "Application":
             const calleeType = typeCheck(context, term.callee);
@@ -97,7 +106,7 @@ export function typingJudgmentToTypedTerm(judgment: TypingJudgment): TypedTerm {
     if (type.kind === "error") {
         throw new Error(type.message);
     }
-    return { context: context, contextType: contextToType(judgment.context), term, type: type.type };
+    return { context: context, contextType: contextNodeToType(judgment.context), term, type: type.type };
 }
 
 // === Arenas ===
@@ -129,7 +138,7 @@ function typeToString(type: Type): string {
 
 // TODO: should return string parts for types w/ id and all
 function contextToString(context: Context): string {
-    return Array.from(context.entries().map(([variable, type]) => `${variable}: ${typeToString(type)}`)).join(", ");
+    return context.map(([variable, type]) => `${variable}: ${typeToString(type)}`).join(", ");
 }
 
 function termToString(term: Term): string {
@@ -151,10 +160,6 @@ function termToString(term: Term): string {
     }
 }
 
-function assertNever(x: never): never {
-    throw new Error("Didn't expect to get here");
-}
-
 export function typedTermToStrategyString(typedTerm: TypedTerm): string {
     return `\u{27E6} ${contextToString(typedTerm.context)} \u{22A2} ${termToString(typedTerm.term)} : ${typeToString(typedTerm.type)} \u{27E7}`;
 }
@@ -167,83 +172,167 @@ export function typedTermToRecursiveStrategyString(typedTerm: TypedTerm): string
 export function arenaStrings(typedTerm: TypedTerm): [string, string] {
     const arenas = getArenas(typedTerm);
     return [
-        arenaToString(arenas.from).map(part => part.string).join(""),
-        arenaToString(arenas.to).map(part => part.string).join("")];
+        arenaToStringAndTree(arenas.from).arenaString.map(part => part.string).join(""),
+        arenaToStringAndTree(arenas.to).arenaString.map(part => part.string).join("")];
 }
 
 type sequenceNode = {
     // TODO: should probably keep a reference to the actual node in one of the arena graphs so we can reconstruct the subtree appropriately
     label: string;
-    copyIds?: ArenaIds; // Copycat: override ids; to be used for matching metavariables
+    copyPath?: ArenaPath; // Copycat: this move is actually from the arena specified by path
     node: ArenaTree;
     back_edge?: number; // Needed for displaying the back edges
 };
 
 type sequence = sequenceNode[];
 
-function sequencesFromTerm(typedTerm: TypedTerm): sequence[] {
-    const contextArena = arenaFromType(typedTerm.contextType);
-    const contextArenaTree = complementTree(arenaToTree(contextArena));
-    const resultArena = arenaFromType(typedTerm.type);
-    const resultArenaTree = arenaToTree(resultArena);
+type sequencesResult = {
+    sequences: sequence[];
+    contextArena: ArenaTree;
+    resultArena: ArenaTree;
+};
+
+function typeToArenaTree(type: Type, kind: "param" | "result"): ArenaTree {
+    const arena = arenaFromType(type);
+    return arenaToTree(arena, kind === "param" ? ["param"] : ["result"], kind === "param" ? "opponent" : "proponent");
+}
+
+function sequencesFromTerm(typedTerm: TypedTerm): sequencesResult {
     const term = typedTerm.term;
     switch (term.kind) {
-        case "NumberLiteral":
-            return sequencesFromLiteral(term.value, contextArenaTree, resultArenaTree);
-        case "UnitLiteral":
-            return sequencesFromUnit(contextArenaTree, resultArenaTree);
-        case "Variable":
-            return sequencesFromVariable(term.name, typedTerm.context, contextArenaTree, resultArenaTree);
+        case "NumberLiteral": {
+            const contextArenaTree = typeToArenaTree(typedTerm.contextType, "param");
+            const resultArenaTree = typeToArenaTree(typedTerm.type, "result");
+            return {
+                sequences:sequencesFromLiteral(term.value, contextArenaTree, resultArenaTree),
+                contextArena: contextArenaTree,
+                resultArena: resultArenaTree
+            };
+        }
+        case "UnitLiteral": {
+            const contextArenaTree = typeToArenaTree(typedTerm.contextType, "param");
+            const resultArenaTree = typeToArenaTree(typedTerm.type, "result");
+            return {
+                sequences: sequencesFromUnit(contextArenaTree, resultArenaTree),
+                contextArena: contextArenaTree,
+                resultArena: resultArenaTree
+            };
+        }
+        case "Variable": {
+            const contextArenaTree = typeToArenaTree(typedTerm.contextType, "param");
+            const resultArenaTree = typeToArenaTree(typedTerm.type, "result");
+            return {
+                sequences: sequencesFromVariable(term.name, typedTerm.context, contextArenaTree, resultArenaTree),
+                contextArena: contextArenaTree,
+                resultArena: resultArenaTree
+            };
+        }
         case "Lambda":
-            return sequencesFromLambda();
+            return sequencesFromLambda(typedTerm as lambdaTerm);
     }
     throw new Error("TODO");
 }
 
-function sequencesFromLambda(): sequence[] {
-    // TODO: frame this in terms of currying operator for each sequence...
+type lambdaTerm = TypedTerm & { term: { kind: "Lambda" } };
+
+// [[ .. |- \x: T. t]]
+function sequencesFromLambda(typedLambdaTerm: lambdaTerm, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequenceResult {
+    const recursiveTerm = recurseLambdaTerm(typedLambdaTerm);
+    const recursiveSequences = sequencesFromTerm(recursiveTerm);
+    return recursiveSequences.map(seq => currySequence(seq, contextArenaTree, resultArenaTree));
+}
+
+// [[ .. |- \x: T. t : T -> T1]] --> [[ .. x: T |- t : T1]]
+function recurseLambdaTerm(typedLambdaTerm: lambdaTerm): TypedTerm {
+    const newTerm = typedLambdaTerm.term.body;
+    const newType = (typedLambdaTerm.type as FunctionType).result;
+    const newContext: Context = [...typedLambdaTerm.context, [typedLambdaTerm.term.parameter, typedLambdaTerm.term.parameterType]];
+    const newContextType = contextToType(newContext);
+    return { context: newContext, contextType: newContextType, term: newTerm, type: newType };
+}
+
+function currySequences(sequences: sequence[], contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequenceResult {
     throw new Error("TODO");
 }
 
+// [[ .. |- \x: T. t : T -> T1]] --> [[ .. x: T |- t : T1]]
+function currySequence(seq: sequence, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence {
+    if (seq.length === 0) return seq;
+    const oldFirst = seq[0];
+    const labelParts = parsePairLabel(oldFirst.label);
+    const lastMove = labelParts.pop()!;
+    const newFirst: sequenceNode = {
+        label: labelFromParts(labelParts),
+        node: contextArenaTree,
+        // Cannot have copy ids here
+    };
+    const newSecond: sequenceNode = {
+        label: unitLabel,
+        node: resultArenaTree,
+    };
+    const newThird: sequenceNode = {
+        label: lastMove,
+        node: resultArenaTree.children!.find(child => child.label === lastMove)!,
+        back_edge: 1, // newSecond
+    }
+    // TODO: also adjust node pointers for the rest of the sequence
+    const result = [newFirst, newSecond, newThird, ...seq.slice(1)];
+    result[3] = {
+        ...result[3],
+        back_edge: 2, // newThird
+        // TODO: adjust copyId; how?
+    };
+    return result;
+}
 
 // [[ .. x: t .. |- x ]]
-function sequencesFromVariable(name: string, context: Context, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence[] {
-    console.log("blah");
-    const entries =  Array.from(context.entries());
-    const index = entries.findLastIndex(([key, _]) => key === name);
-    const [, variableTypeNode] = entries[index];
-    const variableArena = complementTree(arenaToTree(arenaFromType(variableTypeNode)));
-    const originalSequences = copycatSequences(variableArena, resultArenaTree);
+function sequencesFromVariable(
+    name: string,
+    context: Context,
+    contextArenaTree: ArenaTree,
+    resultArenaTree: ArenaTree,
+): sequence[] {
+    const index = context.findLastIndex(([key, _]) => key === name);
+    const originalSequences = copycatSequences(contextArenaTree, resultArenaTree, index);
+    // For x1: t1, ..., x: t, ..., xn: tn |- x : t,
+    // we first construct copycat sequences for t -> t,
+    // and then adjust them to be for t1 x ... x t x ... x tn -> t.
+    // TODO: adjust arena! match with actual one.
+
     for (const seq of originalSequences) {
         if (seq.length === 0) continue;
         const first = seq[0];
         // TODO: deaggregation?
         const productLabelParts = parsePairLabel(contextArenaTree.label);
         productLabelParts[index + 1] = first.label;
-        const newLabel = productLabelParts.reduce((acc, part) => `<${acc}, ${part}>`);
+        const newLabel = labelFromParts(productLabelParts);
         const newFirst = { label: newLabel, node: contextArenaTree };
         seq[0] = newFirst;
     }
     return originalSequences;
 }
 
+function labelFromParts(parts: string[]): string {
+    return parts.reduce((acc, part) => `<${acc}, ${part}>`);
+}
+
 export function parsePairLabel(label: string): string[] {
     if (label.startsWith("<") && label.endsWith(">")) {
         label = label.slice(1, -1); // Remove <_>
         const commaIndex = label.lastIndexOf(",");
-        return [...parsePairLabel(label.slice(0, commaIndex)), label.slice(commaIndex + 1)];
+        return [...parsePairLabel(label.slice(0, commaIndex)), label.slice(commaIndex + 1).trim()];
     }
     return [label];
 }
 
-function copycatSequences(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence[] {
+function copycatSequences(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree, index?: number): sequence[] {
     const seq: sequence = [];
     // Fake node representing the initial move in the arenas.
-    const from: ArenaTree = { label: "", children: [contextArenaTree], op: "proponent", qa: "question" };
-    const to: ArenaTree = { label: "", children: [resultArenaTree], op: "opponent", qa: "question" };
+    const from: ArenaTree = { label: "", children: [contextArenaTree], op: "proponent", qa: "question", path: [] };
+    const to: ArenaTree = { label: "", children: [resultArenaTree], op: "opponent", qa: "question", path: [] };
     const arenas: Arenas = { from, to };
     const lastMove: LastMove = { from: undefined, to: undefined };
-    return copycatWorker(arenas, "from", seq, lastMove);
+    return copycatWorker(arenas, "from", seq, lastMove, index);
 }
 
 type arenaKind = "to" | "from";
@@ -259,6 +348,7 @@ function copycatWorker(
     arenaKind: "to" | "from",
     seq: sequence,
     lastMove: LastMove,
+    index?: number, // If projection, set for tuple index.
 ): sequence[] {
     if (seq.length % 2 === 0) { // Even: Opponent picks every possible move.
         const arena = arenas[arenaKind];
@@ -266,6 +356,9 @@ function copycatWorker(
             return [seq];
         }
         const result = [];
+        if (index !== undefined && index >= 0) {
+            // TODO HERE: second time we are back in the to arena
+        }
         for (const child of arena.children!) {
             const acc: sequence = [...seq, { label: child.label, node: child, back_edge: seq.length > 0 ? seq.length - 1 : undefined }];
             lastMove = { ...lastMove, [arenaKind]: seq.length > 0 ? seq.length - 1 : undefined };
@@ -279,13 +372,19 @@ function copycatWorker(
     const otherArenaKind = arenaKind === "to" ? "from" : "to";
     const otherArena = arenas[otherArenaKind];
     for (const child of arena.children!) {
+        if (index !== undefined && index >= 0) {
+            // TODO HERE: adjust other arena label the first time we hit a P move.
+            // TODO HERE: the second time we hit a P move, we're going back to the "to" arena,
+            // and we need to match not only by label below but also by path (prefix).
+        }
         if (child.label === otherArena.label) {
             const acc: sequence = [...seq,
                 {
                     label: child.label,
                     node: child,
                     back_edge: lastMove[arenaKind],
-                    copyIds: otherArena.ids,
+                    copyPath: otherArena.path,
+                    // TODO: copy pair_path too?
                 }];
             lastMove = { ...lastMove, [arenaKind]: seq.length > 0 ? seq.length - 1 : undefined };
             arenas = { ...arenas, [arenaKind]: child };
@@ -311,19 +410,19 @@ function sequencesFromUnit(contextArenaTree: ArenaTree, resultArenaTree: ArenaTr
     return [seq];
 }
 
-// TODO: use below so that we take ArenaTree as base, and extend it with additional properties for strategy representation
-type ExtensibleTree<T> = T & { children?: ExtensibleTree<T>[] };
+// // TODO: use below so that we take ArenaTree as base, and extend it with additional properties for strategy representation
+// type ExtensibleTree<T> = T & { children?: ExtensibleTree<T>[] };
 
-type ArenaETree = ExtensibleTree<{ label: string; aggregate?: true; ids?: number[] }>;
+// type ArenaETree = ExtensibleTree<{ label: string; aggregate?: true }>;
 
-function blahERASETHIS(a: ArenaETree) {
-    switch (a.label) {
-        case "someLabel": // replace with actual label cases
-            // handle the case
-            break;
-    }
-    a.children?.forEach(blahERASETHIS);
-}
+// function blahERASETHIS(a: ArenaETree) {
+//     switch (a.label) {
+//         case "someLabel": // replace with actual label cases
+//             // handle the case
+//             break;
+//     }
+//     a.children?.forEach(blahERASETHIS);
+// }
 
 type PositionedSequenceNode = sequenceNode & { row: number; index: number; x: number; y: number };
 

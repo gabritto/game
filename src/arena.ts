@@ -1,19 +1,19 @@
 import type { TypeNode } from "./parser.js";
 import * as d3 from "d3";
+import { assertNever } from "./utils.js";
 
 export type Arena =
-	| { kind: "UnitArena", id: ArenaId }
-    | { kind: "NatArena", id: ArenaId }
-    | { kind: "FunctionArena"; parameter: Arena; result: Arena } // TODO: add id here and below?
+    | { kind: "UnitArena" }
+    | { kind: "NatArena" }
+    | { kind: "FunctionArena"; parameter: Arena; result: Arena }
     | { kind: "ProductArena"; left: Arena; right: Arena }
 
 
-export type ArenaId = number; // Basic arena id
-export type ArenaIds = [ArenaId] | [ArenaId | ArenaIds | undefined, ArenaId | ArenaIds | undefined];
-type ArenaString = {
-    id?: ArenaId; // No id means operator or brackets
+type ArenaStringParts = {
     string: string;
+    path?: ArenaPath; // No path means operator or brackets
 };
+type ArenaString = readonly ArenaStringParts[];
 
 type ArenaLabelPart = {
     text: string;
@@ -23,112 +23,64 @@ type ArenaLabelPart = {
 export type Leaning = "left" | "right";
 export type QA = "question" | "answer";
 export type OP = "opponent" | "proponent";
+export type Component = "left" | "right" | "param" | "result"
+export type ArenaPath = readonly Component[];
 
 // Each node is a move or metamove.
 export type ArenaTree = {
-    label: string,
-    children?: ArenaTree[],
-    leaning?: Leaning, // Used for display
-    aggregate?: true,
-    ids?: ArenaIds; // Basic arena ids the move belongs to
+    label: string;
+    children?: ArenaTree[];
+
+    path: ArenaPath;
+    pair_path?: [ArenaPath, ArenaPath]; // Set in case this node is a root of a pairing
+
     qa: QA;
     op: OP;
+    leaning?: Leaning; // Used for display
+    aggregate?: true;
 };
 
 export const unitLabel = "*";
 
+// Used for display only.
+// Should be ignored.
+const emptyTree: ArenaTree = {
+    label: "",
+    path: [],
+    qa: "answer",
+    op: "proponent",
+};
+
+
 // === Arena ===
 
 export function arenaFromType(type: TypeNode): Arena {
-    let nextId = 1;
-    return arenaFromTypeWorker(type);
-    function arenaFromTypeWorker(type: TypeNode): Arena {
-        switch (type.kind) {
-            case "UnitType":
-                return { kind: "UnitArena", id: nextId++ };
-            case "NatType":
-                return { kind: "NatArena", id: nextId++ };
-            case "FunctionType":
-                return {
-                    kind: "FunctionArena",
-                    parameter: arenaFromTypeWorker(type.parameter),
-                    result: arenaFromTypeWorker(type.result),
-                };
-            case "ProductType":
-                return {
-                    kind: "ProductArena",
-                    left: arenaFromTypeWorker(type.left),
-                    right: arenaFromTypeWorker(type.right),
-                };
-            default:
-                throw new Error(`Unsupported type: ${(type as any).kind}`);
-        }
-    }
-}
-
-// === Arena string ===
-
-function stringToArenaString(str: string): ArenaString {
-    return { string: str };
-}
-
-const backgroundPalette = d3.schemePastel2.filter(color =>
-    !["#cbd5e8"].includes(color)
-).map(color => d3.interpolateRgb("#fff", color)(0.6));
-
-export function getArenaColor(id: ArenaId): string {
-    return backgroundPalette[(id - 1) % backgroundPalette.length];
-}
-
-export function getArenaColorStops(ids: ArenaIds): { offset: number; color: string }[] {
-    function getStops(part: ArenaId | ArenaIds | undefined, start: number, end: number): { offset: number; color: string }[] {
-        if (Array.isArray(part)) {
-            if (part.length === 1) {
-                return getStops(part[0], start, end);
-            }
-            const middle = (start + end) / 2;
-            return [
-                ...getStops(part[0], start, middle),
-                ...getStops(part[1], middle, end),
-            ];
-        }
-        const color = part === undefined ? "transparent" : getArenaColor(part);
-        return [{ offset: start, color }, { offset: end, color }];
-    }
-    return getStops(ids, 0, 1);
-}
-
-export function arenaToString(arena: Arena): ArenaString[] {
-    switch (arena.kind) {
-        case "UnitArena":
-            return [{ string: "1",  id: arena.id }];
-        case "NatArena":
-            return [{ string: "Nat", id: arena.id }];
-        case "FunctionArena":
-            return [stringToArenaString("("), ...arenaToString(arena.parameter), stringToArenaString("\u21D2"), ...arenaToString(arena.result), stringToArenaString(")")];
-        case "ProductArena":
-            return [stringToArenaString("("), ...arenaToString(arena.left), stringToArenaString("\u2297"), ...arenaToString(arena.right), stringToArenaString(")")];
+    switch (type.kind) {
+        case "UnitType":
+            return { kind: "UnitArena" };
+        case "NatType":
+            return { kind: "NatArena" };
+        case "FunctionType":
+            return {
+                kind: "FunctionArena",
+                parameter: arenaFromType(type.parameter),
+                result: arenaFromType(type.result),
+            };
+        case "ProductType":
+            return {
+                kind: "ProductArena",
+                left: arenaFromType(type.left),
+                right: arenaFromType(type.right),
+            };
         default:
-            throw new Error(`Unsupported arena: ${(arena as any).kind}`);
+            assertNever(type);
     }
 }
 
-// === Arena tree ===
-
+// === Arena string and tree ===
 
 function complementOP(op: OP): OP {
     return op === "opponent" ? "proponent" : "opponent";
-}
-
-export function complementTree(tree: ArenaTree): ArenaTree {
-    return {
-        label: tree.label,
-        ids: tree.ids,
-        aggregate: tree.aggregate,
-        qa: tree.qa,
-        op: complementOP(tree.op),
-        children: tree.children?.map(complementTree) ?? []
-    };
 }
 
 function appendChild(tree: ArenaTree, child: ArenaTree) {
@@ -138,58 +90,149 @@ function appendChild(tree: ArenaTree, child: ArenaTree) {
     tree.children.push(child);
 }
 
-export function arenaToTree(arena: Arena): ArenaTree {
+export function arenaToStringAndTree(
+    arena: Arena,
+    path: ArenaPath = [],
+    op: OP = "proponent",
+): { arenaString: ArenaString; arenaTree: ArenaTree } {
+    return arenaToStringAndTreeWorker(arena, path, op);
+}
+
+function arenaToStringAndTreeWorker(
+    arena: Arena,
+    path: ArenaPath,
+    op: OP,
+): { arenaString: ArenaString; arenaTree: ArenaTree } {
     switch (arena.kind) {
         case "UnitArena":
-            return { label: unitLabel, ids: [arena.id], qa: "answer", op: "proponent" };
-        case "NatArena":
-            return { label: "n", ids: [arena.id], aggregate: true, qa: "answer", op: "proponent" };
-        case "FunctionArena":
-            const fromTree = complementTree(arenaToTree(arena.parameter));
-            const toTree = arenaToTree(arena.result);
-            appendChild(fromTree, toTree);
-            fromTree.leaning = "right";
-            fromTree.qa = "question";
             return {
-                label: unitLabel,
-                children: [fromTree],
-                leaning: "left",
-                qa: "answer",
-                op: "proponent",
+                arenaString: [{ string: "1", path }],
+                arenaTree: {
+                    label: unitLabel,
+                    path,
+                    qa: "answer",
+                    op,
+                },
+            };
+        case "NatArena":
+            return {
+                arenaString: [{ string: "Nat", path }],
+                arenaTree: {
+                    label: "n",
+                    path,
+                    aggregate: true,
+                    qa: "answer",
+                    op,
+                },
+            };
+        case "FunctionArena":
+            const parameter = arenaToStringAndTree(arena.parameter, [...path, "param"], complementOP(op));
+            const result = arenaToStringAndTree(arena.result, [...path, "result"], op);
+            appendChild(parameter.arenaTree, result.arenaTree);
+            parameter.arenaTree.leaning = "right";
+            parameter.arenaTree.qa = "question";
+            return {
+                arenaString: [
+                    { string: "(" }, ...parameter.arenaString, { string: "\u21D2" },
+                    ...result.arenaString, { string: ")" },
+                ],
+                arenaTree: {
+                    label: unitLabel,
+                    children: [parameter.arenaTree],
+                    path,
+                    leaning: "left",
+                    qa: "answer",
+                    op,
+                },
             };
         case "ProductArena":
-            const leftTree = arenaToTree(arena.left);
-            const rightTree = arenaToTree(arena.right);
+            const leftPath = [...path, "left"] as const;
+            const rightPath = [...path, "right"] as const;
+            const { arenaString: leftString, arenaTree: leftTree } = arenaToStringAndTree(arena.left, leftPath, op);
+            const { arenaString: rightString, arenaTree: rightTree } = arenaToStringAndTree(arena.right, rightPath, op);
             return {
-                label: `<${leftTree.label}, ${rightTree.label}>`,
-                ids: leftTree.ids === undefined && rightTree.ids === undefined ? undefined : [
-                    leftTree.ids?.length === 1 ? leftTree.ids[0] : leftTree.ids,
-                    rightTree.ids?.length === 1 ? rightTree.ids[0] : rightTree.ids,
+                arenaString: [
+                    { string: "(" }, ...leftString, { string: "\u2297" }, ...rightString, { string: ")" },
                 ],
-                children: [...leftTree.children ?? [], ...rightTree.children ?? []],
-                qa: "answer",
-                op: "proponent",
-                aggregate: leftTree.aggregate || rightTree.aggregate
+                arenaTree: {
+                    label: `<${leftTree.label}, ${rightTree.label}>`,
+                    path,
+                    pair_path: [leftPath, rightPath],
+                    children: [...leftTree.children ?? [], ...rightTree.children ?? []],
+                    qa: "answer",
+                    op,
+                    aggregate: leftTree.aggregate || rightTree.aggregate,
+                },
             };
         default:
-            throw new Error(`Unsupported arena: ${(arena as any).kind}`);
+            assertNever(arena);
     }
+}
+
+export function arenaToTree(arena: Arena, path?: ArenaPath, op?: OP): ArenaTree {
+    return arenaToStringAndTree(arena, path, op).arenaTree;
 }
 
 // === Arena Vis ===
 
-export function getArenaLabelParts(tree: Pick<ArenaTree, "label" | "ids">): ArenaLabelPart[] {
-    function positionalIds(part: ArenaId | ArenaIds | undefined): (ArenaId | undefined)[] {
-        return Array.isArray(part) ? part.flatMap(positionalIds) : [part];
-    }
+const backgroundPalette = d3.schemePastel2.filter(color =>
+    !["#cbd5e8"].includes(color)
+).map(color => d3.interpolateRgb("#fff", color)(0.6));
 
-    const ids = positionalIds(tree.ids);
+export function getArenaColor(id: number): string {
+    return backgroundPalette[(id - 1) % backgroundPalette.length];
+}
+
+export function indexArenaStringPaths(arenaString: ArenaString): ArenaPathIndex {
+    const idsByPath = new Map<string, number>();
+    const productPaths = new Set<string>();
+    for (const { path } of arenaString) {
+        if (path === undefined) continue;
+        const key = path.join("/");
+        if (!idsByPath.has(key)) idsByPath.set(key, idsByPath.size + 1);
+        for (const [index, component] of path.entries()) {
+            if (component === "left" || component === "right") {
+                productPaths.add(path.slice(0, index).join("/"));
+            }
+        }
+    }
+    return {
+        getId: (path: ArenaPath) => idsByPath.get(path.join("/")),
+        isProduct: (path: ArenaPath) => productPaths.has(path.join("/")),
+    };
+}
+
+type ArenaPathIndex = {
+    getId: (path: ArenaPath) => number | undefined;
+    isProduct: (path: ArenaPath) => boolean;
+};
+
+function getArenaPathSegments(path: ArenaPath, paths: ArenaPathIndex, start = 0, end = 1): { path: ArenaPath; start: number; end: number }[] {
+    if (!paths.isProduct(path)) return [{ path, start, end }];
+    const middle = (start + end) / 2;
+    return [
+        ...getArenaPathSegments([...path, "left"], paths, start, middle),
+        ...getArenaPathSegments([...path, "right"], paths, middle, end),
+    ];
+}
+
+export function getArenaColorStops(path: ArenaPath, paths: ArenaPathIndex): { offset: number; color: string }[] {
+    return getArenaPathSegments(path, paths).flatMap(segment => {
+        const id = paths.getId(segment.path);
+        const color = id === undefined ? "transparent" : getArenaColor(id);
+        return [{ offset: segment.start, color }, { offset: segment.end, color }];
+    });
+}
+
+export function getArenaLabelParts(tree: Pick<ArenaTree, "label" | "path">, paths: ArenaPathIndex): ArenaLabelPart[] {
+    const segments = getArenaPathSegments(tree.path, paths);
     let position = 0;
     return tree.label.split(/(n|\(\)|\*)/).filter(Boolean).flatMap((text): ArenaLabelPart[] => {
         if (text !== "n" && text !== "()" && text !== "*") {
             return [{ text }];
         }
-        const id = ids[position++];
+        const segment = segments[position++];
+        const id = segment === undefined ? undefined : paths.getId(segment.path);
         return text === "n" && id !== undefined ?
             [{ text }, { text: `${id}`, subscript: true }] : [{ text }];
     });
@@ -199,30 +242,30 @@ function getChildren(root: ArenaTree): ArenaTree[] {
     const children = root.children ?? [];
     // Force a single child to lean left or right.
     if (root.leaning === "left") {
-        return [...children, { label: "", qa: "answer", op: "proponent" }];
+        return [...children, emptyTree];
     }
     if (root.leaning === "right") {
-        return [{ label: "", qa: "answer", op: "proponent" }, ...children];
+        return [emptyTree, emptyTree, ...children];
     }
     return children;
 }
 
-export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<ArenaTree>[], padding: number) {
-    function sourceIds(part: ArenaId | ArenaIds | undefined): ArenaId[] {
-        if (Array.isArray(part)) {
-            return part.flatMap(sourceIds);
-        }
-        return part === undefined ? [] : [part];
+export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<ArenaTree>[], padding: number, paths: ArenaPathIndex) {
+    function matchedIds(path: ArenaPath): number[] {
+        return getArenaPathSegments(path, paths).flatMap(segment => {
+            const id = paths.getId(segment.path);
+            return id === undefined ? [] : [id];
+        });
     }
 
     return layoutNodes
-        .filter(node => node.data.label !== "" && sourceIds(node.data.ids).length > 0)
+        .filter(node => node.data.label !== "" && matchedIds(node.data.path).length > 0)
         .map(node => {
-            const ownedIds = new Set(sourceIds(node.data.ids));
+            const ownedIds = new Set(matchedIds(node.data.path));
             const subtree: d3.HierarchyPointNode<ArenaTree>[] = [];
 
             function visit(child: d3.HierarchyPointNode<ArenaTree>) {
-                const childIds = sourceIds(child.data.ids);
+                const childIds = matchedIds(child.data.path);
                 if (child.data.label === "" || childIds.length === 0 ||
                     childIds.some(id => !ownedIds.has(id))) {
                     return;
@@ -236,7 +279,7 @@ export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<Are
             const y = d3.min(subtree, child => child.y)! - padding;
 
             return {
-                ids: node.data.ids!,
+                path: node.data.path,
                 x,
                 y,
                 width: d3.max(subtree, child => child.x)! + padding - x,
@@ -250,8 +293,7 @@ export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<Are
 
 let nextVisualizationId = 1;
 
-export function visArena(arena: Arena) {
-    const arenaTree = arenaToTree(arena);
+export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths = indexArenaStringPaths(arenaString)) {
     const hierarchy = d3.hierarchy(arenaTree, getChildren);
     const nodeRadius = 40;
     const fontSize = 20;
@@ -277,12 +319,12 @@ export function visArena(arena: Arena) {
         .attr("width", width)
         .attr("height", height)
         .attr("role", "img")
-        .attr("aria-label", `Arena for ${arenaToString(arena).map(piece => piece.string).join("")}`)
+        .attr("aria-label", `Arena for ${arenaString.map(piece => piece.string).join("")}`)
         .style("max-width", "100%")
         .style("height", "auto");
 
     const padding = nodeRadius + 8;
-    const regions = getArenaBackgroundRegions(layoutNodes, padding);
+    const regions = getArenaBackgroundRegions(layoutNodes, padding, paths);
 
     const visualizationId = nextVisualizationId++;
     const gradientPrefix = `arena-background-${visualizationId}`;
@@ -298,7 +340,7 @@ export function visArena(arena: Arena) {
         .attr("x2", "100%")
         .attr("y2", "0%");
     gradients.selectAll("stop")
-        .data(region => getArenaColorStops(region.ids))
+        .data(region => getArenaColorStops(region.path, paths))
         .join("stop")
         .attr("offset", stop => stop.offset)
         .attr("stop-color", stop => stop.color);
@@ -322,7 +364,7 @@ export function visArena(arena: Arena) {
         .selectAll("rect")
         .data(regions)
         .join("rect")
-        .attr("data-arena-ids", region => JSON.stringify(region.ids))
+        .attr("data-arena-path", region => JSON.stringify(region.path))
         .attr("x", region => region.x)
         .attr("y", region => region.y)
         .attr("width", region => region.width)
@@ -393,11 +435,21 @@ export function visArena(arena: Arena) {
         .attr("font-family", fontFamily)
         .attr("font-size", fontSize)
         .selectAll("tspan")
-        .data(node => getArenaLabelParts(node.data))
+        .data(node => getArenaLabelParts(node.data, paths))
         .join("tspan")
         .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
         .attr("font-size", part => part.subscript ? "70%" : null)
         .text(part => part.text);
+
+    nodes.append("text")
+        .attr("class", "arena-debug-path")
+        .attr("y", fontSize + 2)
+        .attr("dominant-baseline", "middle")
+        .attr("text-anchor", "middle")
+        .attr("font-family", "monospace")
+        .attr("font-size", 12)
+        .attr("fill", "#555")
+        .text(node => node.data.path.map(component => component[0]).join("") || "\u03B5");
 
     const legend = svg.append("g")
         .attr("class", "arena-legend")
