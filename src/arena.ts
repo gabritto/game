@@ -32,11 +32,11 @@ export type ArenaTree = {
     children?: ArenaTree[];
 
     path: ArenaPath;
-    pair_path?: [ArenaPath, ArenaPath]; // Set in case this node is a root of a pairing
+    pair?: true; // Set in case this node is a root of a pairing
 
     qa: QA;
     op: OP;
-    leaning?: Leaning; // Used for display
+    leaning?: Leaning; // Used for display of => graphs
     aggregate?: true;
 };
 
@@ -50,7 +50,6 @@ const emptyTree: ArenaTree = {
     qa: "answer",
     op: "proponent",
 };
-
 
 // === Arena ===
 
@@ -157,7 +156,7 @@ function arenaToStringAndTreeWorker(
                 arenaTree: {
                     label: `<${leftTree.label}, ${rightTree.label}>`,
                     path,
-                    pair_path: [leftPath, rightPath],
+                    pair: true,
                     children: [...leftTree.children ?? [], ...rightTree.children ?? []],
                     qa: "answer",
                     op,
@@ -250,6 +249,7 @@ function getChildren(root: ArenaTree): ArenaTree[] {
     return children;
 }
 
+// Draw background regions corresponding to arena paths for base arena graphs
 export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<ArenaTree>[], padding: number, paths: ArenaPathIndex) {
     function matchedIds(path: ArenaPath): number[] {
         return getArenaPathSegments(path, paths).flatMap(segment => {
@@ -294,7 +294,6 @@ export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<Are
 let nextVisualizationId = 1;
 
 export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths = indexArenaStringPaths(arenaString)) {
-    const hierarchy = d3.hierarchy(arenaTree, getChildren);
     const nodeRadius = 40;
     const fontSize = 20;
     const fontFamily = getComputedStyle(document.body).fontFamily;
@@ -302,7 +301,11 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
         proponent: "#0072b2",
         opponent: "#d55e00",
     };
-
+    
+    const hierarchy = d3.hierarchy(arenaTree, getChildren);
+    // Using d3.tree for tree layout:
+    // this uses Reingold-Tilford "tidy" tree layout algorithm.
+    // See https://d3js.org/d3-hierarchy/tree
     const root = d3.tree<ArenaTree>()
         .nodeSize([nodeRadius * 2 + 24, nodeRadius * 2 + 36])(hierarchy);
     const layoutNodes = root.descendants();
@@ -314,6 +317,7 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
     const height = Math.max(400, d3.max(layoutNodes, node => node.y)! + margin * 2) + legendHeight;
     const center = (left + right) / 2;
 
+    // == View ==
     const svg = d3.create("svg")
         .attr("viewBox", `${center - width / 2} ${-margin} ${width} ${height}`)
         .attr("width", width)
@@ -324,6 +328,7 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
         .style("height", "auto");
 
     const padding = nodeRadius + 8;
+    // TODO: make sure these are containment marks
     const regions = getArenaBackgroundRegions(layoutNodes, padding, paths);
 
     const visualizationId = nextVisualizationId++;
@@ -441,6 +446,7 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
         .attr("font-size", part => part.subscript ? "70%" : null)
         .text(part => part.text);
 
+    // TODO: delete this once we're done debugging paths; or make it into a configurable env var
     nodes.append("text")
         .attr("class", "arena-debug-path")
         .attr("y", fontSize + 2)
@@ -451,6 +457,7 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
         .attr("fill", "#555")
         .text(node => node.data.path.map(component => component[0]).join("") || "\u03B5");
 
+    // == Legend ==
     const legend = svg.append("g")
         .attr("class", "arena-legend")
         .attr("transform", `translate(${center + width / 2 - 300},${height - margin - legendHeight + 16})`)

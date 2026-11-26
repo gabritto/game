@@ -180,6 +180,7 @@ type sequenceNode = {
     // TODO: should probably keep a reference to the actual node in one of the arena graphs so we can reconstruct the subtree appropriately
     label: string;
     copyPath?: ArenaPath; // Copycat: this move is actually from the arena specified by path
+    copyPair?: "left" | "right"; // Copycat
     node: ArenaTree;
     back_edge?: number; // Needed for displaying the back edges
 };
@@ -197,12 +198,17 @@ function typeToArenaTree(type: Type, kind: "param" | "result"): ArenaTree {
     return arenaToTree(arena, kind === "param" ? ["param"] : ["result"], kind === "param" ? "opponent" : "proponent");
 }
 
+function arenaTreesFromTerm(typedTerm: TypedTerm): { contextArenaTree: ArenaTree; resultArenaTree: ArenaTree } {
+    const contextArenaTree = typeToArenaTree(typedTerm.contextType, "param");
+    const resultArenaTree = typeToArenaTree(typedTerm.type, "result");
+    return { contextArenaTree, resultArenaTree };
+}
+
 function sequencesFromTerm(typedTerm: TypedTerm): sequencesResult {
     const term = typedTerm.term;
     switch (term.kind) {
         case "NumberLiteral": {
-            const contextArenaTree = typeToArenaTree(typedTerm.contextType, "param");
-            const resultArenaTree = typeToArenaTree(typedTerm.type, "result");
+            const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
             return {
                 sequences:sequencesFromLiteral(term.value, contextArenaTree, resultArenaTree),
                 contextArena: contextArenaTree,
@@ -210,8 +216,7 @@ function sequencesFromTerm(typedTerm: TypedTerm): sequencesResult {
             };
         }
         case "UnitLiteral": {
-            const contextArenaTree = typeToArenaTree(typedTerm.contextType, "param");
-            const resultArenaTree = typeToArenaTree(typedTerm.type, "result");
+            const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
             return {
                 sequences: sequencesFromUnit(contextArenaTree, resultArenaTree),
                 contextArena: contextArenaTree,
@@ -219,8 +224,7 @@ function sequencesFromTerm(typedTerm: TypedTerm): sequencesResult {
             };
         }
         case "Variable": {
-            const contextArenaTree = typeToArenaTree(typedTerm.contextType, "param");
-            const resultArenaTree = typeToArenaTree(typedTerm.type, "result");
+            const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
             return {
                 sequences: sequencesFromVariable(term.name, typedTerm.context, contextArenaTree, resultArenaTree),
                 contextArena: contextArenaTree,
@@ -233,13 +237,84 @@ function sequencesFromTerm(typedTerm: TypedTerm): sequencesResult {
     throw new Error("TODO");
 }
 
+// TODO: we'll also need to handle updating the arenas from C -> A and C -> B to
+// C -> A x B
+// We return undefined if the two sequences cannot be paired.
+// TODO: we need to fully check if the moves of the two sequences pertaining to the context
+// match the same context, i.e. each move of context path that has same path is identical...
+function pairSequences(seq1: sequence, seq2: sequence): sequence | undefined {
+    const contextRemapping = combineContexts(seq1, seq2);
+    if (!contextRemapping) {
+        return undefined;
+    }
+    const newSeq: sequence = [seq1[0]];
+    seq1 = seq1.slice(1);
+    seq2 = seq2.slice(1);
+    const alreadyThere: Set<ArenaTree> = new Set();
+    const first1 = seq1.find(move => move.node.path[0] === "result");
+    const first2 = seq2.find(move => move.node.path[0] === "result");
+    if (!first1 || !first2) {
+        return newSeq;
+    }
+    // TODO: pair first1, first2... need to construct new node for tree;
+
+    
+}
+
+type Remapping = Map<ArenaTree, ArenaTree>;
+
+// Return undefined if we can't combine contexts;
+function combineContexts(seq1: sequence, seq2: sequence): Remapping | undefined {
+    const pathToSeq: Map<string, sequence> = new Map();
+    for (const move1 of seq1) {
+        if (move1.node.path[0] === "result") {
+            continue;
+        }
+        const key = move1.node.path.join("-");
+        const seq = pathToSeq.get(key) || [];
+        seq.push(move1);
+        pathToSeq.set(key, seq);
+    }
+    const pathCounter: Map<string, number> = new Map();
+    const remapping: Remapping = new Map();
+    // Here we would check if the moves in seq and move2 are compatible
+    // and update the remapping accordingly.
+    for (const move2 of seq2) {
+        if (move2.node.path[0] === "result") {
+            continue;
+        }
+        const key = move2.node.path.join("-");
+        const seq = pathToSeq.get(key);
+        if (!seq) {
+            continue; // No intersection with seq1 for this path
+        }
+        const order = pathCounter.get(key) || 0;
+        pathCounter.set(key, order + 1);
+        if (order >= seq.length) {
+            return undefined; // TODO: what really should we do here? is this actually ok?
+        }
+        const move1 = seq[order];
+        if (move1.label !== move2.label) {
+            return undefined; // Labels do not match
+        }
+        if (move1.copyPath?.join("-") !== move2.copyPath?.join("-")) {
+            return undefined; // Copy paths do not match
+        }
+        if (move1.copyPair !== move2.copyPair) {
+            return undefined; // Copy pairs do not match
+        }
+        remapping.set(move2.node, move1.node);
+    }
+    return remapping;
+}
+
 type lambdaTerm = TypedTerm & { term: { kind: "Lambda" } };
 
 // [[ .. |- \x: T. t]]
-function sequencesFromLambda(typedLambdaTerm: lambdaTerm, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequenceResult {
+function sequencesFromLambda(typedLambdaTerm: lambdaTerm): sequencesResult {
     const recursiveTerm = recurseLambdaTerm(typedLambdaTerm);
-    const recursiveSequences = sequencesFromTerm(recursiveTerm);
-    return recursiveSequences.map(seq => currySequence(seq, contextArenaTree, resultArenaTree));
+    const recursiveResult = sequencesFromTerm(recursiveTerm);
+    return currySequences(recursiveResult);
 }
 
 // [[ .. |- \x: T. t : T -> T1]] --> [[ .. x: T |- t : T1]]
@@ -251,38 +326,133 @@ function recurseLambdaTerm(typedLambdaTerm: lambdaTerm): TypedTerm {
     return { context: newContext, contextType: newContextType, term: newTerm, type: newType };
 }
 
-function currySequences(sequences: sequence[], contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequenceResult {
-    throw new Error("TODO");
+function currySequences(recursiveResult: sequencesResult): sequencesResult {
+    const { sequences, contextArena, resultArena } = recursiveResult;
+    return currySequencesWorker(sequences, contextArena, resultArena);
+}
+
+// NOTE: updates paths *in place*
+function updatePath(arenaTree: ArenaTree, updater: (path: ArenaPath) => ArenaPath): void {
+    const newPath = updater(arenaTree.path);
+    arenaTree.path = newPath;
+    arenaTree.children?.forEach(child => updatePath(child, updater));
 }
 
 // [[ .. |- \x: T. t : T -> T1]] --> [[ .. x: T |- t : T1]]
-function currySequence(seq: sequence, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequence {
-    if (seq.length === 0) return seq;
-    const oldFirst = seq[0];
+function currySequencesWorker(seqs: sequence[], contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): sequencesResult {
+    const updateAll = (path: ArenaPath): ArenaPath => {
+        if (path.length >= 2) {
+            const [_param, _leftOrRight, ...rest] = path;
+            if (_param === "param" && _leftOrRight === "left") {
+                return [_param, ...rest];
+            }
+            if (_param === "param" && _leftOrRight === "right") {
+                return ["result", _param, ...rest];
+            }
+        }
+        if (path.length >= 1) {
+            const [_first, ...rest] = path;
+            if (_first === "result") {
+                return ["result", ...rest];
+            }
+        }
+        return path;
+    };
+
+    const oldFirst = contextArenaTree;
     const labelParts = parsePairLabel(oldFirst.label);
     const lastMove = labelParts.pop()!;
-    const newFirst: sequenceNode = {
+    const rightChildren = contextArenaTree.children?.filter(child => startsWith(child.path, ["param", "right"]));
+    const newCtxChildren = contextArenaTree.children?.filter(child => !startsWith(child.path, ["param", "right"]));
+    newCtxChildren?.forEach(child => updatePath(child, path => {
+        const [_param, _left, ...rest] = path;
+        return [_param, ...rest];
+    }));
+
+    const newContextArenaTree = {
+        ...contextArenaTree,
         label: labelFromParts(labelParts),
-        node: contextArenaTree,
-        // Cannot have copy ids here
-    };
-    const newSecond: sequenceNode = {
-        label: unitLabel,
-        node: resultArenaTree,
-    };
-    const newThird: sequenceNode = {
+        children: newCtxChildren,
+        aggregate: labelParts.some(part => part === "n") ? true : undefined,
+        pair: labelParts.length > 1 ? true : undefined,
+    } as const;
+
+    const oldResultArenaTree = resultArenaTree;
+    updatePath(oldResultArenaTree, path => ["result", ...path]);
+    rightChildren?.forEach(child => updatePath(child, path => {
+        const [_param, _right, ...rest] = path;
+        return ["result", "param", ...rest];
+    }));
+
+    const rootParam: ArenaTree = {
         label: lastMove,
-        node: resultArenaTree.children!.find(child => child.label === lastMove)!,
-        back_edge: 1, // newSecond
+        children: [oldResultArenaTree],
+
+        path: ["result", "param"],
+        pair: parsePairLabel(lastMove).length > 1 ? true : undefined,
+
+        op: "opponent",
+        qa: "question",
+
+        leaning: "right",
+        aggregate: parsePairLabel(lastMove).some(part => part === "n") ? true : undefined,
     }
-    // TODO: also adjust node pointers for the rest of the sequence
-    const result = [newFirst, newSecond, newThird, ...seq.slice(1)];
-    result[3] = {
-        ...result[3],
-        back_edge: 2, // newThird
-        // TODO: adjust copyId; how?
+    const newResultArenaTree: ArenaTree = {
+        label: unitLabel,
+        qa: "answer",
+        op: "proponent",
+        path: ["result"],
+        leaning: "left",
+        children: [rootParam],
     };
-    return result;
+
+    const newSeqs = seqs.map(seq => {
+        const newFirst: sequenceNode = {
+            label: labelFromParts(labelParts),
+            node: newContextArenaTree,
+            // Cannot have copy ids here
+        };
+
+        if (seq.length === 1) {
+            return [newFirst];
+        }
+
+        const newSecond: sequenceNode = {
+            label: unitLabel,
+            node: newResultArenaTree,
+        };
+
+        const newThird: sequenceNode = {
+            label: lastMove,
+            node: rootParam,
+            back_edge: 1, // newSecond
+        };
+
+        // if copyPath = [param] + copyPair = right, then update;
+        // also update all copyPaths according to the path updates we did above.
+        const newSeq = seq.slice(1);
+        for (const node of newSeq) {
+            if (node.copyPath) {
+                if (node.copyPath.length === 1 && node.copyPath[0] === "param" && node.copyPair === "right") {
+                    node.copyPair = undefined;
+                }
+                node.copyPath = updateAll(node.copyPath);
+            }
+        }
+        newSeq[0] = {
+            ...newSeq[0],
+            back_edge: 2, // newThird
+        }
+
+        const result = [newFirst, newSecond, newThird, ...newSeq];
+        return result;
+    });
+
+    return {
+        sequences: newSeqs,
+        contextArena: newContextArenaTree,
+        resultArena: newResultArenaTree,
+    };
 }
 
 // [[ .. x: t .. |- x ]]
@@ -293,22 +463,11 @@ function sequencesFromVariable(
     resultArenaTree: ArenaTree,
 ): sequence[] {
     const index = context.findLastIndex(([key, _]) => key === name);
-    const originalSequences = copycatSequences(contextArenaTree, resultArenaTree, index);
-    // For x1: t1, ..., x: t, ..., xn: tn |- x : t,
-    // we first construct copycat sequences for t -> t,
-    // and then adjust them to be for t1 x ... x t x ... x tn -> t.
-    // TODO: adjust arena! match with actual one.
-
-    for (const seq of originalSequences) {
-        if (seq.length === 0) continue;
-        const first = seq[0];
-        // TODO: deaggregation?
-        const productLabelParts = parsePairLabel(contextArenaTree.label);
-        productLabelParts[index + 1] = first.label;
-        const newLabel = labelFromParts(productLabelParts);
-        const newFirst = { label: newLabel, node: contextArenaTree };
-        seq[0] = newFirst;
-    }
+    const projection = {
+        index,
+        length: context.length,
+    };
+    const originalSequences = copycatSequences(contextArenaTree, resultArenaTree, projection);
     return originalSequences;
 }
 
@@ -325,14 +484,14 @@ export function parsePairLabel(label: string): string[] {
     return [label];
 }
 
-function copycatSequences(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree, index?: number): sequence[] {
+function copycatSequences(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree, projection?: projectionInfo): sequence[] {
     const seq: sequence = [];
     // Fake node representing the initial move in the arenas.
     const from: ArenaTree = { label: "", children: [contextArenaTree], op: "proponent", qa: "question", path: [] };
     const to: ArenaTree = { label: "", children: [resultArenaTree], op: "opponent", qa: "question", path: [] };
     const arenas: Arenas = { from, to };
     const lastMove: LastMove = { from: undefined, to: undefined };
-    return copycatWorker(arenas, "from", seq, lastMove, index);
+    return copycatWorker(arenas, "from", seq, lastMove, projection);
 }
 
 type arenaKind = "to" | "from";
@@ -343,12 +502,25 @@ type Arenas = {
     [kind in arenaKind]: ArenaTree;
 }
 
+type projectionInfo = {
+    index: number; // 0-based index for the projection within the tuple.
+    length: number; // Length of the context.
+}
+
+function startsWith(path: ArenaPath, prefix: ArenaPath): boolean {
+    if (prefix.length > path.length) return false;
+    for (let i = 0; i < prefix.length; i++) {
+        if (path[i] !== prefix[i]) return false;
+    }
+    return true;
+}
+
 function copycatWorker(
     arenas: Arenas,
     arenaKind: "to" | "from",
     seq: sequence,
     lastMove: LastMove,
-    index?: number, // If projection, set for tuple index.
+    projection?: projectionInfo, // Set if projection.
 ): sequence[] {
     if (seq.length % 2 === 0) { // Even: Opponent picks every possible move.
         const arena = arenas[arenaKind];
@@ -356,14 +528,20 @@ function copycatWorker(
             return [seq];
         }
         const result = [];
-        if (index !== undefined && index >= 0) {
-            // TODO HERE: second time we are back in the to arena
+        let pathPrefix: ArenaPath | undefined;
+        if (projection !== undefined && seq.length > 0 && arenaKind === "from") {
+            // Second time we are back in the to arena: pick only children in the right component
+            pathPrefix = ["param", ...Array(projection.length - projection.index - 1).fill("left"), "right"];
+            projection = undefined;
         }
         for (const child of arena.children!) {
+            if (pathPrefix && !startsWith(child.path, pathPrefix)) {
+                continue;
+            }
             const acc: sequence = [...seq, { label: child.label, node: child, back_edge: seq.length > 0 ? seq.length - 1 : undefined }];
             lastMove = { ...lastMove, [arenaKind]: seq.length > 0 ? seq.length - 1 : undefined };
             arenas = { ...arenas, [arenaKind]: child };
-            result.push(...copycatWorker(arenas, arenaKind === "to" ? "from" : "to", acc, lastMove));
+            result.push(...copycatWorker(arenas, arenaKind === "to" ? "from" : "to", acc, lastMove, projection));
         }
         return result;
     }
@@ -371,24 +549,25 @@ function copycatWorker(
     const arena = arenas[arenaKind];
     const otherArenaKind = arenaKind === "to" ? "from" : "to";
     const otherArena = arenas[otherArenaKind];
+    let otherLabel = otherArena.label; // Label we want to match
+    if (projection !== undefined && arenaKind === "to") {
+        // Adjust other arena label the first time we hit a P move.
+        const labelParts = parsePairLabel(otherLabel);
+        otherLabel = labelParts[projection.index + 1];
+    }
     for (const child of arena.children!) {
-        if (index !== undefined && index >= 0) {
-            // TODO HERE: adjust other arena label the first time we hit a P move.
-            // TODO HERE: the second time we hit a P move, we're going back to the "to" arena,
-            // and we need to match not only by label below but also by path (prefix).
-        }
-        if (child.label === otherArena.label) {
+        if (child.label === otherLabel) {
             const acc: sequence = [...seq,
                 {
                     label: child.label,
                     node: child,
                     back_edge: lastMove[arenaKind],
                     copyPath: otherArena.path,
-                    // TODO: copy pair_path too?
+                    copyPair: projection ? "right" : undefined,
                 }];
             lastMove = { ...lastMove, [arenaKind]: seq.length > 0 ? seq.length - 1 : undefined };
             arenas = { ...arenas, [arenaKind]: child };
-            return copycatWorker(arenas, arenaKind, acc, lastMove);
+            return copycatWorker(arenas, arenaKind, acc, lastMove, projection);
         }
     }
     throw new Error("No matching move found in the other arena.");
@@ -429,7 +608,7 @@ type PositionedSequenceNode = sequenceNode & { row: number; index: number; x: nu
 let nextStrategyVisualizationId = 1;
 
 export function visStrategy(typedTerm: TypedTerm) {
-    const sequences = sequencesFromTerm(typedTerm);
+    const { sequences } = sequencesFromTerm(typedTerm);
     const nodeRadius = 28;
     const horizontalGap = 112;
     const rowGap = 132;
