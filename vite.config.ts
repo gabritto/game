@@ -7,6 +7,7 @@ export default defineConfig({
             input: {
                 arena: fileURLToPath(new URL("./index.html", import.meta.url)),
                 strategy: fileURLToPath(new URL("./strategy.html", import.meta.url)),
+                interleavings: fileURLToPath(new URL("./interleavings.html", import.meta.url)),
             },
         },
     },

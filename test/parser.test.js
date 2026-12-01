@@ -18,8 +18,9 @@ registerHooks({
   },
 });
 
-const { parseTerm, parseType } = await import("../dist/parser.js");
-const { arenaFromType, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getArenaLabelParts, indexArenaStringPaths } = await import("../dist/arena.js");
+const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
+const { arenaFromType, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getArenaLabelParts, indexArenaStringPaths, labelToString, unitLabel } = await import("../dist/arena.js");
+const { allInterleavings, arenaTreesFromTerm, solveConstraints, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
   const { arenaString, arenaTree } = arenaToStringAndTree(arenaFromType(parseType(source)));
@@ -64,7 +65,7 @@ test("distinguishes Q/A and O/P roles for rendering", () => {
 test("assigns display IDs in string order and matches them by path", () => {
   const { arenaTree, paths } = arenaDisplay("(nat x unit) -> nat");
   const [parameter] = arenaTree.children;
-  assert.deepEqual(parameter.pair_path.map(paths.getId), [1, 2]);
+  assert.deepEqual(["left", "right"].map(side => paths.getId([...parameter.path, side])), [1, 2]);
   assert.equal(paths.getId([...parameter.children[0].path]), 3);
   assert.equal(paths.getId(arenaTree.path), undefined);
 });
@@ -79,7 +80,13 @@ test("adds ID subscripts only to metavariable labels", () => {
     const { arenaTree, paths } = arenaDisplay(source);
     assert.deepEqual(getArenaLabelParts(arenaTree, paths), expected, source);
   }
-  assert.deepEqual(getArenaLabelParts({ label: "n", path: [] }, indexArenaStringPaths([])), [{ text: "n" }]);
+  assert.deepEqual(getArenaLabelParts({ label: { kind: "anyNat" }, path: [] }, indexArenaStringPaths([])), [{ text: "n" }]);
+  const { paths } = arenaDisplay("nat x nat");
+  const label = { kind: "pair", left: { kind: "literal", value: 42 }, right: { kind: "anyNat" } };
+  assert.deepEqual(getArenaLabelParts({ label, path: [] }, paths), [
+    { text: "<" }, { text: "42" }, { text: ", " },
+    { text: "n" }, { text: "2", subscript: true }, { text: ">" },
+  ]);
 });
 
 test("matches pair subscripts by position including units and unmatched paths", () => {
@@ -104,11 +111,12 @@ test("matches pair subscripts by position including units and unmatched paths", 
 });
 
 test("matches metavariable subscripts through nested pair paths", () => {
-  for (const source of ["(nat x unit) x nat", "nat x (unit x nat)"]) {
+  for (const [source, formatted] of [["(nat x unit) x nat", "<<n, *>, n>"], ["nat x (unit x nat)", "<n, <*, n>>"]]) {
     const { arenaTree, paths } = arenaDisplay(source);
     const parts = getArenaLabelParts(arenaTree, paths);
     assert.deepEqual(parts.filter(part => part.subscript).map(part => part.text), ["1", "3"]);
-    assert.equal(parts.filter(part => !part.subscript).map(part => part.text).join(""), arenaTree.label);
+    assert.equal(parts.filter(part => !part.subscript).map(part => part.text).join(""), formatted);
+    assert.equal(labelToString(arenaTree.label), formatted);
   }
 });
 
@@ -173,14 +181,14 @@ test("limits function-parameter backgrounds to their own paths", () => {
 });
 
 test("backgrounds stop at foreign paths, unmatched paths, and spacers", () => {
-  const move = (label, path, children = []) => ({ label, path, children, qa: "answer", op: "proponent" });
+  const move = (path, children = []) => ({ label: unitLabel, path, children, qa: "answer", op: "proponent" });
   const { paths } = arenaDisplay("((nat x unit) x nat) -> unit");
-  const data = move("pair", ["param"], [
-    move("left", ["param", "left", "left"]),
-    move("right", ["param", "right"]),
-    move("foreign", ["result"], [move("matched beyond foreign", ["param", "left", "left"])]),
-    move("unmatched", ["param", "result"], [move("matched beyond unmatched", ["param", "left", "right"])]),
-    move("", ["param", "left", "left"]),
+  const data = move(["param"], [
+    move(["param", "left", "left"]),
+    move(["param", "right"]),
+    move(["result"], [move(["param", "left", "left"])]),
+    move(["param", "result"], [move(["param", "left", "right"])]),
+    { ...move(["param", "left", "left"]), spacer: true },
   ]);
   const root = d3.tree().nodeSize([104, 116])(d3.hierarchy(data));
   const regions = getArenaBackgroundRegions(root.descendants(), 48, paths);
@@ -196,6 +204,60 @@ test("backgrounds stop at foreign paths, unmatched paths, and spacers", () => {
     width: d3.max(owned, node => node.x) + 48 - left,
     height: d3.max(owned, node => node.y) + 48 - top,
   });
+});
+
+test("enumerates interleavings for a typed term's context and result arenas", () => {
+  const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("f: nat -> nat |- f"));
+  const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
+  const sequences = allInterleavings(contextArenaTree, resultArenaTree);
+  const [question] = resultArenaTree.children;
+  const [answer] = question.children;
+
+  assert.ok(sequences.length > 1);
+  assert.ok(sequences.every(sequence => sequence[0].node === contextArenaTree));
+  assert.ok(sequences.some(sequence =>
+    sequence[1]?.node === resultArenaTree && sequence[2]?.node === question && sequence[3]?.node === answer
+  ));
+});
+
+test("solves transitive variable constraints toward the left representative", () => {
+  const firstEquality = { kind: "var", k: [0, 1] };
+  const secondEquality = { kind: "var", k: [1, 2] };
+  const representative = { kind: "natVar", index: 0 };
+  const expected = new Map([[0, representative], [1, representative], [2, representative]]);
+
+  assert.deepEqual(solveConstraints([]), new Map());
+  assert.deepEqual(solveConstraints([firstEquality, secondEquality]), expected);
+  assert.deepEqual(solveConstraints([secondEquality, firstEquality]), expected);
+});
+
+test("keeps the first representative for cyclic constraints", () => {
+  for (const [first, second] of [[0, 1], [1, 0]]) {
+    const representative = { kind: "natVar", index: first };
+    assert.deepEqual(solveConstraints([
+      { kind: "var", k: [first, second] },
+      { kind: "var", k: [second, first] },
+    ]), new Map([[first, representative], [second, representative]]));
+  }
+});
+
+test("propagates literal constraints across merged variables", () => {
+  const literal = { kind: "literal", value: 0 };
+  assert.deepEqual(solveConstraints([
+    { kind: "value", k: [2, 0] },
+    { kind: "var", k: [0, 1] },
+    { kind: "var", k: [1, 2] },
+    { kind: "value", k: [0, 0] },
+    { kind: "value", k: [3, 5] },
+  ]), new Map([[0, literal], [1, literal], [2, literal], [3, { kind: "literal", value: 5 }]]));
+});
+
+test("rejects conflicting literal constraints after merging variables", () => {
+  assert.equal(solveConstraints([
+    { kind: "value", k: [0, 0] },
+    { kind: "value", k: [1, 1] },
+    { kind: "var", k: [0, 1] },
+  ]), undefined);
 });
 
 test("parses type precedence and associativity", () => {

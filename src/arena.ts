@@ -2,6 +2,13 @@ import type { TypeNode } from "./parser.js";
 import * as d3 from "d3";
 import { assertNever } from "./utils.js";
 
+export type VarIndex = number & { __brand: "VarIndex" };
+var varIndex: VarIndex = 0 as VarIndex;
+
+export function newVar(): VarIndex {
+    return varIndex++ as VarIndex;
+}
+
 export type Arena =
     | { kind: "UnitArena" }
     | { kind: "NatArena" }
@@ -26,13 +33,40 @@ export type OP = "opponent" | "proponent";
 export type Component = "left" | "right" | "param" | "result"
 export type ArenaPath = readonly Component[];
 
+// == Labels ==
+export type UnitLabel = {
+    kind: "unit",
+    value: "*",
+}
+
+export type LiteralLabel = {
+    kind: "literal",
+    value: LiteralValue,
+}
+
+export type NatVarLabel = {
+    kind: "natVar",
+    index: VarIndex;
+}
+
+export type PairLabel = {
+    kind: "pair",
+    left: Label,
+    right: Label,
+}
+
+export type Label = UnitLabel | LiteralLabel | NatVarLabel | PairLabel;
+
+export type LiteralValue = number;
+
+// == Arena Tree ==
+
 // Each node is a move or metamove.
 export type ArenaTree = {
-    label: string;
+    label: Label;
     children?: ArenaTree[];
 
     path: ArenaPath;
-    pair?: true; // Set in case this node is a root of a pairing
 
     qa: QA;
     op: OP;
@@ -40,12 +74,15 @@ export type ArenaTree = {
     aggregate?: true;
 };
 
-export const unitLabel = "*";
+export const unitLabel: UnitLabel = { kind: "unit", value: "*" };
+
+type ArenaLayoutNode = ArenaTree & { spacer?: true };
 
 // Used for display only.
 // Should be ignored.
-const emptyTree: ArenaTree = {
-    label: "",
+const emptyTree: ArenaLayoutNode = {
+    label: unitLabel,
+    spacer: true,
     path: [],
     qa: "answer",
     op: "proponent",
@@ -117,7 +154,7 @@ function arenaToStringAndTreeWorker(
             return {
                 arenaString: [{ string: "Nat", path }],
                 arenaTree: {
-                    label: "n",
+                    label: { kind: "natVar", index: newVar() },
                     path,
                     aggregate: true,
                     qa: "answer",
@@ -154,9 +191,8 @@ function arenaToStringAndTreeWorker(
                     { string: "(" }, ...leftString, { string: "\u2297" }, ...rightString, { string: ")" },
                 ],
                 arenaTree: {
-                    label: `<${leftTree.label}, ${rightTree.label}>`,
+                    label: { kind: "pair", left: leftTree.label, right: rightTree.label },
                     path,
-                    pair: true,
                     children: [...leftTree.children ?? [], ...rightTree.children ?? []],
                     qa: "answer",
                     op,
@@ -223,21 +259,32 @@ export function getArenaColorStops(path: ArenaPath, paths: ArenaPathIndex): { of
     });
 }
 
-export function getArenaLabelParts(tree: Pick<ArenaTree, "label" | "path">, paths: ArenaPathIndex): ArenaLabelPart[] {
-    const segments = getArenaPathSegments(tree.path, paths);
-    let position = 0;
-    return tree.label.split(/(n|\(\)|\*)/).filter(Boolean).flatMap((text): ArenaLabelPart[] => {
-        if (text !== "n" && text !== "()" && text !== "*") {
-            return [{ text }];
-        }
-        const segment = segments[position++];
-        const id = segment === undefined ? undefined : paths.getId(segment.path);
-        return text === "n" && id !== undefined ?
-            [{ text }, { text: `${id}`, subscript: true }] : [{ text }];
-    });
+export function getArenaLabelParts({ label, path }: Pick<ArenaTree, "label" | "path">, paths?: ArenaPathIndex): ArenaLabelPart[] {
+    switch (label.kind) {
+        case "unit":
+        case "literal":
+            return [{ text: String(label.value) }];
+        case "natVar":
+            const id = paths?.getId(path);
+            return id === undefined ? [{ text: "n" }] : [{ text: "n" }, { text: String(id), subscript: true }];
+        case "pair":
+            return [
+                { text: "<" },
+                ...getArenaLabelParts({ label: label.left, path: [...path, "left"] }, paths),
+                { text: ", " },
+                ...getArenaLabelParts({ label: label.right, path: [...path, "right"] }, paths),
+                { text: ">" },
+            ];
+        default:
+            return assertNever(label);
+    }
 }
 
-function getChildren(root: ArenaTree): ArenaTree[] {
+export function labelToString(label: Label): string {
+    return getArenaLabelParts({ label, path: [] }).map(part => part.text).join("");
+}
+
+function getChildren(root: ArenaLayoutNode): ArenaLayoutNode[] {
     const children = root.children ?? [];
     // Force a single child to lean left or right.
     if (root.leaning === "left") {
@@ -250,7 +297,7 @@ function getChildren(root: ArenaTree): ArenaTree[] {
 }
 
 // Draw background regions corresponding to arena paths for base arena graphs
-export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<ArenaTree>[], padding: number, paths: ArenaPathIndex) {
+export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<ArenaLayoutNode>[], padding: number, paths: ArenaPathIndex) {
     function matchedIds(path: ArenaPath): number[] {
         return getArenaPathSegments(path, paths).flatMap(segment => {
             const id = paths.getId(segment.path);
@@ -259,14 +306,14 @@ export function getArenaBackgroundRegions(layoutNodes: d3.HierarchyPointNode<Are
     }
 
     return layoutNodes
-        .filter(node => node.data.label !== "" && matchedIds(node.data.path).length > 0)
+        .filter(node => !node.data.spacer && matchedIds(node.data.path).length > 0)
         .map(node => {
             const ownedIds = new Set(matchedIds(node.data.path));
-            const subtree: d3.HierarchyPointNode<ArenaTree>[] = [];
+            const subtree: d3.HierarchyPointNode<ArenaLayoutNode>[] = [];
 
-            function visit(child: d3.HierarchyPointNode<ArenaTree>) {
+            function visit(child: d3.HierarchyPointNode<ArenaLayoutNode>) {
                 const childIds = matchedIds(child.data.path);
-                if (child.data.label === "" || childIds.length === 0 ||
+                if (child.data.spacer || childIds.length === 0 ||
                     childIds.some(id => !ownedIds.has(id))) {
                     return;
                 }
@@ -302,11 +349,11 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
         opponent: "#d55e00",
     };
     
-    const hierarchy = d3.hierarchy(arenaTree, getChildren);
+    const hierarchy = d3.hierarchy<ArenaLayoutNode>(arenaTree, getChildren);
     // Using d3.tree for tree layout:
     // this uses Reingold-Tilford "tidy" tree layout algorithm.
     // See https://d3js.org/d3-hierarchy/tree
-    const root = d3.tree<ArenaTree>()
+    const root = d3.tree<ArenaLayoutNode>()
         .nodeSize([nodeRadius * 2 + 24, nodeRadius * 2 + 36])(hierarchy);
     const layoutNodes = root.descendants();
     const left = d3.min(layoutNodes, node => node.x)!;
@@ -380,10 +427,7 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
     const group = svg.append("g");
 
     group.selectAll("path")
-        .data(root.links().filter(link =>
-            link.source.data.label !== "" &&
-            link.target.data.label !== ""
-        ))
+        .data(root.links().filter(link => !link.source.data.spacer && !link.target.data.spacer))
         .join("path")
         .attr("d", ({ source, target }) => {
             const distance = Math.hypot(target.x - source.x, target.y - source.y);
@@ -401,7 +445,7 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
         .attr("fill", "none");
 
     const nodes = group.selectAll("g")
-        .data(root.descendants().filter(node => node.data.label !== ""))
+        .data(layoutNodes.filter(node => !node.data.spacer))
         .join("g")
         .attr("transform", node => `translate(${node.x},${node.y})`);
 
@@ -429,7 +473,7 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
         .attr("width", innerRadius * 2)
         .attr("height", innerRadius * 2);
 
-    nodes.selectAll<SVGCircleElement | SVGRectElement, d3.HierarchyPointNode<ArenaTree>>("circle, rect")
+    nodes.selectAll<SVGCircleElement | SVGRectElement, d3.HierarchyPointNode<ArenaLayoutNode>>("circle, rect")
         .attr("fill", "none")
         .attr("stroke", node => playerColors[node.data.op])
         .attr("stroke-width", 2);

@@ -13,8 +13,7 @@
 - [] Aggregation: display it like a stack of squares or circles instead of double outline
 - [x] Each metavariable should get an index of its id
 - [] Review the attribute -> channel encodings.
-- [] Review for interference.
-- [] Parsing error display
+- [] Review for interference
 
 
 ## Strategies
@@ -39,5 +38,6 @@
 - [] Variable in context of function type
 
 ## Misc
+- [] Get rid of interleavings page
 - [] Use Abramsky & McCusker's equivalent presentation of CBV game semantics instead of Honda's
 
