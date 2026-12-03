@@ -4,67 +4,17 @@
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Interleavings</title>
-        <style>
-            body {
-                margin: 24px;
-                font-family: Georgia, serif;
-            }
-
-            nav {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 16px;
-                margin-bottom: 24px;
-            }
-
-            form {
-                max-width: 800px;
-            }
-
-            label {
-                display: block;
-                margin-bottom: 8px;
-            }
-
-            .term-controls {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 8px;
-            }
-
-            input {
-                box-sizing: border-box;
-                flex: 1 1 240px;
-                min-width: 0;
-                padding: 8px;
-                font: inherit;
-            }
-
-            button {
-                min-height: 40px;
-                padding: 8px 16px;
-                font: inherit;
-            }
-
-            #term-error {
-                color: #b42318;
-                white-space: pre-wrap;
-                overflow-wrap: anywhere;
-            }
-
-            svg {
-                display: block;
-            }
-        </style>
+        <link rel="stylesheet" href="/src/sequence-debug.css">
     </head>
     <body>
         <nav aria-label="Primary navigation">
             <a href="/">Arena</a>
             <a href="/strategy.html">Strategy</a>
+            <a href="/eval.html">Evaluation</a>
         </nav>
         <main>
             <h1>Interleavings</h1>
-            <form id="interleavings-form">
+            <form id="interleavings-form" data-sequence-mode="interleavings">
                 <label for="term-input">Well-typed term</label>
                 <div class="term-controls">
                     <input id="term-input" name="term" type="text" value="f: nat -> nat |- f" required
@@ -73,8 +23,8 @@
                 </div>
                 <pre id="term-error" role="alert" hidden></pre>
             </form>
-            <div id="interleavings-output"></div>
+            <div id="interleavings-output" data-sequence-output></div>
         </main>
-        <script type="module" src="/src/interleavings-page.ts"></script>
+        <script type="module" src="/src/sequence-debug-page.ts"></script>
     </body>
 </html>

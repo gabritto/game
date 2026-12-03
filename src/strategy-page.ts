@@ -13,11 +13,15 @@ if (!form || !termInput || !errorMessage || !container) {
 const renderStrategy = () => {
     try {
         const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(termInput.value));
-        const title = document.createElement("h2");
-        title.id = "strategy-title";
+        const syntaxTitle = document.createElement("h2");
+        syntaxTitle.textContent = "Strategy syntax";
+        const syntax = document.createElement("p");
+        syntax.id = "strategy-syntax";
         const [from, to] = arenaStrings(typedTerm);
-        title.textContent = `${typedTermToStrategyString(typedTerm)} : ${from} \u{2192} ${to} `;
-        container.replaceChildren(title, visStrategy(typedTerm));
+        syntax.textContent = `${typedTermToStrategyString(typedTerm)} : ${from} \u{2192} ${to} `;
+        const sequencesTitle = document.createElement("h2");
+        sequencesTitle.textContent = "Strategy sequences";
+        container.replaceChildren(syntaxTitle, syntax, sequencesTitle, visStrategy(typedTerm));
         termInput.removeAttribute("aria-invalid");
         errorMessage.textContent = "";
         errorMessage.hidden = true;

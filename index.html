@@ -10,13 +10,23 @@
                 font-family: Georgia, serif;
             }
 
+            nav {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 16px;
+                margin-bottom: 24px;
+            }
+
             form {
                 max-width: 800px;
             }
 
-            label {
+            label,
+            h2 {
                 display: block;
-                margin-bottom: 8px;
+                margin: 24px 0 8px;
+                font-size: 16px;
+                font-weight: bold;
             }
 
             .type-controls {
@@ -25,12 +35,41 @@
                 gap: 8px;
             }
 
-            input {
-                box-sizing: border-box;
+            .type-field {
+                --type-padding: 8px;
+                --type-border-width: 2px;
+                position: relative;
+                display: flex;
                 flex: 1 1 240px;
                 min-width: 0;
-                padding: 8px;
+                background: Field;
+                font-size: 24px;
+            }
+
+            #type-input {
+                position: relative;
+                box-sizing: border-box;
+                width: 100%;
+                min-width: 0;
+                padding: var(--type-padding);
+                border-width: var(--type-border-width);
+                background: transparent;
                 font: inherit;
+            }
+
+            #type-highlight {
+                position: absolute;
+                inset: 0 calc(var(--type-padding) + var(--type-border-width));
+                align-content: center;
+                overflow: hidden;
+                color: transparent;
+                white-space: pre;
+                pointer-events: none;
+                user-select: none;
+            }
+
+            #type-highlight .arena-highlight {
+                padding: 0;
             }
 
             button {
@@ -45,10 +84,10 @@
                 overflow-wrap: anywhere;
             }
 
-            #arena-title {
+            #arena-syntax {
                 max-width: 800px;
-                margin: 24px 0 12px;
-                font-size: 20px;
+                margin: 0;
+                font-size: 24px;
                 overflow-wrap: anywhere;
             }
 
@@ -65,18 +104,21 @@
         </style>
     </head>
     <body>
+        <nav aria-label="Primary navigation">
+            <a href="/strategy.html">Strategy</a>
+        </nav>
         <main>
             <h1>Arena</h1>
-            <nav aria-label="Primary navigation">
-                <a href="/strategy.html">Strategy</a>
-            </nav>
             <form id="arena-form">
-                <label for="type-input">Type</label>
+                <label for="type-input">Type syntax</label>
                 <div class="type-controls">
-                    <input id="type-input" name="type" type="text"
-                        value="(nat x unit) -> nat" required
-                        autocomplete="off" spellcheck="false"
-                        aria-describedby="type-error">
+                    <div class="type-field">
+                        <div id="type-highlight" aria-hidden="true"></div>
+                        <input id="type-input" name="type" type="text"
+                            value="(nat x unit) -> nat" required
+                            autocomplete="off" spellcheck="false"
+                            aria-describedby="type-error">
+                    </div>
                     <button type="submit">Build Arena</button>
                 </div>
                 <pre id="type-error" role="alert" hidden></pre>

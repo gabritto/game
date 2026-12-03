@@ -19,8 +19,8 @@ registerHooks({
 });
 
 const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
-const { arenaFromType, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getArenaLabelParts, indexArenaStringPaths, labelToString, unitLabel } = await import("../dist/arena.js");
-const { allInterleavings, arenaTreesFromTerm, solveConstraints, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
+const { arenaFromType, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, typeToStringParts, unitLabel } = await import("../dist/arena.js");
+const { allInterleavings, arenaTreesFromTerm, evalSequencesFromTypes, solveConstraints, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
   const { arenaString, arenaTree } = arenaToStringAndTree(arenaFromType(parseType(source)));
@@ -70,53 +70,37 @@ test("assigns display IDs in string order and matches them by path", () => {
   assert.equal(paths.getId(arenaTree.path), undefined);
 });
 
-test("adds ID subscripts only to metavariable labels", () => {
-  const cases = [
-    ["nat", [{ text: "n" }, { text: "1", subscript: true }]],
-    ["unit", [{ text: "*" }]],
-    ["nat -> unit", [{ text: "*" }]],
-  ];
-  for (const [source, expected] of cases) {
-    const { arenaTree, paths } = arenaDisplay(source);
-    assert.deepEqual(getArenaLabelParts(arenaTree, paths), expected, source);
-  }
-  assert.deepEqual(getArenaLabelParts({ label: { kind: "anyNat" }, path: [] }, indexArenaStringPaths([])), [{ text: "n" }]);
-  const { paths } = arenaDisplay("nat x nat");
-  const label = { kind: "pair", left: { kind: "literal", value: 42 }, right: { kind: "anyNat" } };
-  assert.deepEqual(getArenaLabelParts({ label, path: [] }, paths), [
+test("uses the variable ID as a subscript, including zero", () => {
+  assert.deepEqual(getLabelParts({ kind: "natVar", index: 0 }), [
+    { text: "n" }, { text: "0", subscript: true },
+  ]);
+  assert.deepEqual(getLabelParts(unitLabel), [{ text: "*" }]);
+  assert.deepEqual(getLabelParts({ kind: "literal", value: 42 }), [{ text: "42" }]);
+});
+
+test("reuses the variable ID for both occurrences in a nested label", () => {
+  const variable = { kind: "natVar", index: 42 };
+  const label = {
+    kind: "pair",
+    left: variable,
+    right: { kind: "pair", left: { kind: "literal", value: 42 }, right: variable },
+  };
+  assert.deepEqual(getLabelParts(label), [
+    { text: "<" }, { text: "n" }, { text: "42", subscript: true }, { text: ", " },
     { text: "<" }, { text: "42" }, { text: ", " },
-    { text: "n" }, { text: "2", subscript: true }, { text: ">" },
+    { text: "n" }, { text: "42", subscript: true }, { text: ">" }, { text: ">" },
   ]);
 });
 
-test("matches pair subscripts by position including units and unmatched paths", () => {
-  const cases = [
-    ["unit x nat", [
-      { text: "<" }, { text: "*" }, { text: ", " },
-      { text: "n" }, { text: "2", subscript: true }, { text: ">" },
-    ]],
-    ["nat x unit", [
-      { text: "<" }, { text: "n" }, { text: "1", subscript: true },
-      { text: ", " }, { text: "*" }, { text: ">" },
-    ]],
-    ["(nat -> unit) x nat", [
-      { text: "<" }, { text: "*" }, { text: ", " },
-      { text: "n" }, { text: "3", subscript: true }, { text: ">" },
-    ]],
-  ];
-  for (const [source, expected] of cases) {
-    const { arenaTree, paths } = arenaDisplay(source);
-    assert.deepEqual(getArenaLabelParts(arenaTree, paths), expected, source);
-  }
-});
-
-test("matches metavariable subscripts through nested pair paths", () => {
+test("uses each variable ID in nested arena labels", () => {
   for (const [source, formatted] of [["(nat x unit) x nat", "<<n, *>, n>"], ["nat x (unit x nat)", "<n, <*, n>>"]]) {
-    const { arenaTree, paths } = arenaDisplay(source);
-    const parts = getArenaLabelParts(arenaTree, paths);
-    assert.deepEqual(parts.filter(part => part.subscript).map(part => part.text), ["1", "3"]);
+    const { label } = arenaToTree(arenaFromType(parseType(source)));
+    const { left, right } = label;
+    const variables = left.kind === "pair" ? [left.left, right] : [left, right.right];
+    const parts = getLabelParts(label);
+    assert.deepEqual(parts.filter(part => part.subscript).map(part => part.text), variables.map(variable => String(variable.index)));
     assert.equal(parts.filter(part => !part.subscript).map(part => part.text).join(""), formatted);
-    assert.equal(labelToString(arenaTree.label), formatted);
+    assert.equal(labelToString(label), formatted);
   }
 });
 
@@ -206,6 +190,22 @@ test("backgrounds stop at foreign paths, unmatched paths, and spacers", () => {
   });
 });
 
+test("evaluates separate argument and result arena types", () => {
+  for (const [resultType, resultKind] of [["nat", "natVar"], ["unit", "unit"]]) {
+    const sequences = evalSequencesFromTypes(parseType("nat"), parseType(resultType));
+
+    assert.equal(sequences.length, 1);
+    const [context, request, answer, result] = sequences[0];
+    assert.deepEqual(sequences[0].map(move => move.node.path), [
+      ["param"], ["param", "left", "param"], ["param", "left", "result"], ["result"],
+    ]);
+    assert.equal(request.label.kind, "natVar");
+    assert.equal(result.label.kind, resultKind);
+    assert.deepEqual(context.label.right, request.label);
+    assert.deepEqual(answer.label, result.label);
+  }
+});
+
 test("enumerates interleavings for a typed term's context and result arenas", () => {
   const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("f: nat -> nat |- f"));
   const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
@@ -260,18 +260,87 @@ test("rejects conflicting literal constraints after merging variables", () => {
   ]), undefined);
 });
 
+test("uses exact type source text and preserves its arena paths", () => {
+  const source = "(( nat )xunit) \t->\n(nat->nat)";
+  const parts = typeToStringParts(parseType(source));
+
+  assert.equal(parts.map(part => part.string).join(""), source);
+  assert.deepEqual(parts.filter(part => part.path !== undefined), [
+    { string: "nat", path: ["param", "left"] },
+    { string: "unit", path: ["param", "right"] },
+    { string: "nat", path: ["result", "param"] },
+    { string: "nat", path: ["result", "result"] },
+  ]);
+});
+
+test("maps nonempty contexts without an extra unit arena", () => {
+  for (const [source, expectedType] of [
+    ["|- 0", "unit"],
+    ["value: nat |- value", "nat"],
+    ["value: nat x unit |- value", "nat x unit"],
+    ["f: nat -> unit, value: nat, last: unit |- last", "((nat -> unit) x nat) x unit"],
+  ]) {
+    const { contextType } = typingJudgmentToTypedTerm(parseTypingJudgment(source));
+    assert.deepEqual(arenaFromType(contextType), arenaFromType(parseType(expectedType)));
+  }
+});
+
+test("maps context type source parts into the strategy product arena", () => {
+  const source = "  natValue:\t(( nat )xunit) , f: nat->nat, unitValue: unit |- \\x: nat. x  ";
+  const parts = typingJudgmentToStringParts(parseTypingJudgment(source), source);
+
+  assert.equal(parts.map(part => part.string).join(""), source);
+  assert.equal(parts[0].string, "  natValue:\t");
+  assert.deepEqual(parts.at(-1), { string: " |- \\x: nat. x  " });
+  assert.deepEqual(parts.filter(part => part.path !== undefined), [
+    { string: "nat", path: ["param", "left", "left", "left"] },
+    { string: "unit", path: ["param", "left", "left", "right"] },
+    { string: "nat", path: ["param", "left", "right", "param"] },
+    { string: "nat", path: ["param", "left", "right", "result"] },
+    { string: "unit", path: ["param", "right"] },
+  ]);
+});
+
+test("uses the context root path for a singleton annotation", () => {
+  const source = "value: nat |- value";
+  const parts = typingJudgmentToStringParts(parseTypingJudgment(source), source);
+  assert.deepEqual(parts.filter(part => part.path !== undefined), [{ string: "nat", path: ["param"] }]);
+});
+
+test("leaves a judgment with no context as plain text", () => {
+  const source = "|- \\x: nat. x";
+  assert.deepEqual(typingJudgmentToStringParts(parseTypingJudgment(source), source), [{ string: source }]);
+});
+
+test("formats synthetic types without source text", () => {
+  assert.deepEqual(typeToStringParts({
+    kind: "FunctionType",
+    parameter: { kind: "UnitType" },
+    result: { kind: "NatType" },
+  }), [
+    { string: "(" },
+    { string: "1", path: ["param"] },
+    { string: "\u21D2" },
+    { string: "Nat", path: ["result"] },
+    { string: ")" },
+  ]);
+});
+
 test("parses type precedence and associativity", () => {
   assert.deepEqual(parseType("nat x unit -> nat -> unit"), {
     kind: "FunctionType",
+    sourceString: "nat x unit -> nat -> unit",
     parameter: {
       kind: "ProductType",
-      left: { kind: "NatType" },
-      right: { kind: "UnitType" },
+      sourceString: "nat x unit",
+      left: { kind: "NatType", sourceString: "nat" },
+      right: { kind: "UnitType", sourceString: "unit" },
     },
     result: {
       kind: "FunctionType",
-      parameter: { kind: "NatType" },
-      result: { kind: "UnitType" },
+      sourceString: "nat -> unit",
+      parameter: { kind: "NatType", sourceString: "nat" },
+      result: { kind: "UnitType", sourceString: "unit" },
     },
   });
 });
@@ -293,13 +362,14 @@ test("parses application before addition", () => {
 });
 
 test("parses lambdas and parentheses", () => {
-  assert.deepEqual(parseTerm(String.raw`\f: nat -> nat. f (1 + 2)`), {
+  assert.deepEqual(parseTerm(String.raw`\f: ( nat -> nat ). f (1 + 2)`), {
     kind: "Lambda",
     parameter: "f",
     parameterType: {
       kind: "FunctionType",
-      parameter: { kind: "NatType" },
-      result: { kind: "NatType" },
+      sourceString: "( nat -> nat )",
+      parameter: { kind: "NatType", sourceString: "nat" },
+      result: { kind: "NatType", sourceString: "nat" },
     },
     body: {
       kind: "Application",

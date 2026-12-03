@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Evaluation</title>
+        <link rel="stylesheet" href="/src/sequence-debug.css">
+    </head>
+    <body>
+        <nav aria-label="Primary navigation">
+            <a href="/">Arena</a>
+            <a href="/strategy.html">Strategy</a>
+            <a href="/interleavings.html">Interleavings</a>
+        </nav>
+        <main>
+            <h1>Evaluation</h1>
+            <form id="eval-form" data-sequence-mode="eval">
+                <div class="term-controls">
+                    <div class="arena-field">
+                        <label for="argument-input">Argument type</label>
+                        <input id="argument-input" name="argument" type="text" value="nat" required
+                            autocomplete="off" spellcheck="false" aria-errormessage="term-error">
+                    </div>
+                    <div class="arena-field">
+                        <label for="result-input">Result type</label>
+                        <input id="result-input" name="result" type="text" value="nat" required
+                            autocomplete="off" spellcheck="false" aria-errormessage="term-error">
+                    </div>
+                    <button type="submit">Build Evaluation</button>
+                </div>
+                <pre id="term-error" role="alert" hidden></pre>
+            </form>
+            <div id="eval-output" data-sequence-output></div>
+        </main>
+        <script type="module" src="/src/sequence-debug-page.ts"></script>
+    </body>
+</html>

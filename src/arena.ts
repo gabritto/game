@@ -1,6 +1,6 @@
 import type { TypeNode } from "./parser.js";
 import * as d3 from "d3";
-import { assertNever } from "./utils.js";
+import { assertNever } from "./utils.ts";
 
 export type VarIndex = number & { __brand: "VarIndex" };
 var varIndex: VarIndex = 0 as VarIndex;
@@ -21,6 +21,13 @@ type ArenaStringParts = {
     path?: ArenaPath; // No path means operator or brackets
 };
 type ArenaString = readonly ArenaStringParts[];
+
+type TypeStringParts = {
+    string: string;
+    path?: ArenaPath; // No path means operator or brackets
+};
+
+export type TypeString = readonly TypeStringParts[];
 
 type ArenaLabelPart = {
     text: string;
@@ -133,6 +140,60 @@ export function arenaToStringAndTree(
 ): { arenaString: ArenaString; arenaTree: ArenaTree } {
     return arenaToStringAndTreeWorker(arena, path, op);
 }
+
+export function typeToStringParts(typeNode: TypeNode, path: ArenaPath = []): TypeString {
+    return typeToStringPartsWorker(typeNode, path);
+}
+
+function typeToStringPartsWorker(typeNode: TypeNode, path: ArenaPath): TypeString {
+    const { sourceString } = typeNode;
+    let components: [source: string | undefined, parts: TypeString][];
+    switch (typeNode.kind) {
+        case "UnitType":
+        case "NatType": {
+            const isNat = typeNode.kind === "NatType";
+            if (sourceString === undefined) return [{ string: isNat ? "Nat" : "1", path }];
+            const token = isNat ? "nat" : "unit";
+            components = [[token, [{ string: token, path }]]];
+            break;
+        }
+        case "FunctionType":
+        case "ProductType": {
+            const isFunction = typeNode.kind === "FunctionType";
+            const left = isFunction ? typeNode.parameter : typeNode.left;
+            const right = isFunction ? typeNode.result : typeNode.right;
+            const leftParts = typeToStringPartsWorker(left, [...path, isFunction ? "param" : "left"]);
+            const rightParts = typeToStringPartsWorker(right, [...path, isFunction ? "result" : "right"]);
+            if (sourceString === undefined) {
+                return [
+                    { string: "(" },
+                    ...leftParts,
+                    { string: isFunction ? "\u21D2" : " \u2295 " },
+                    ...rightParts,
+                    { string: ")" },
+                ];
+            }
+            components = [[left.sourceString, leftParts], [right.sourceString, rightParts]];
+            break;
+        }
+        default:
+            return assertNever(typeNode);
+    }
+
+    const parts: TypeStringParts[] = [];
+    let offset = 0;
+    for (const [source, componentParts] of components) {
+        if (source === undefined) return [{ string: sourceString }];
+        const start = sourceString.indexOf(source, offset);
+        if (start === -1) return [{ string: sourceString }];
+        if (start > offset) parts.push({ string: sourceString.slice(offset, start) });
+        parts.push(...componentParts);
+        offset = start + source.length;
+    }
+    if (offset < sourceString.length) parts.push({ string: sourceString.slice(offset) });
+    return parts;
+}
+
 
 function arenaToStringAndTreeWorker(
     arena: Arena,
@@ -259,20 +320,19 @@ export function getArenaColorStops(path: ArenaPath, paths: ArenaPathIndex): { of
     });
 }
 
-export function getArenaLabelParts({ label, path }: Pick<ArenaTree, "label" | "path">, paths?: ArenaPathIndex): ArenaLabelPart[] {
+export function getLabelParts(label: Label): ArenaLabelPart[] {
     switch (label.kind) {
         case "unit":
         case "literal":
             return [{ text: String(label.value) }];
         case "natVar":
-            const id = paths?.getId(path);
-            return id === undefined ? [{ text: "n" }] : [{ text: "n" }, { text: String(id), subscript: true }];
+            return [{ text: "n" }, { text: String(label.index), subscript: true }];
         case "pair":
             return [
                 { text: "<" },
-                ...getArenaLabelParts({ label: label.left, path: [...path, "left"] }, paths),
+                ...getLabelParts(label.left),
                 { text: ", " },
-                ...getArenaLabelParts({ label: label.right, path: [...path, "right"] }, paths),
+                ...getLabelParts(label.right),
                 { text: ">" },
             ];
         default:
@@ -281,7 +341,7 @@ export function getArenaLabelParts({ label, path }: Pick<ArenaTree, "label" | "p
 }
 
 export function labelToString(label: Label): string {
-    return getArenaLabelParts({ label, path: [] }).map(part => part.text).join("");
+    return getLabelParts(label).filter(part => !part.subscript).map(part => part.text).join("");
 }
 
 function getChildren(root: ArenaLayoutNode): ArenaLayoutNode[] {
@@ -484,7 +544,7 @@ export function visArena(arenaTree: ArenaTree, arenaString: ArenaString, paths =
         .attr("font-family", fontFamily)
         .attr("font-size", fontSize)
         .selectAll("tspan")
-        .data(node => getArenaLabelParts(node.data, paths))
+        .data(node => getLabelParts(node.data.label))
         .join("tspan")
         .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
         .attr("font-size", part => part.subscript ? "70%" : null)

@@ -1,13 +1,16 @@
 import grammarSource from "../language.ohm?raw";
 import * as ohm from "ohm-js";
 
-export type TypeNode =
+export type TypeNode = { sourceString?: string } & (
 	| { kind: "NatType" }
 	| { kind: "UnitType" }
 	| { kind: "FunctionType"; parameter: TypeNode; result: TypeNode }
-	| { kind: "ProductType"; left: TypeNode; right: TypeNode };
+	| { kind: "ProductType"; left: TypeNode; right: TypeNode }
+);
 
-export type FunctionType = { kind: "FunctionType"; parameter: TypeNode; result: TypeNode };
+export type FunctionType = Extract<TypeNode, { kind: "FunctionType" }>;
+export type ProductType = Extract<TypeNode, { kind: "ProductType" }>;
+
 
 export type TermNode =
 	| { kind: "NumberLiteral"; value: number }
@@ -28,7 +31,7 @@ export type TypingJudgment = {
 };
 
 export type ContextNode = {
-	bindings: [string, TypeNode][]
+	bindings: [string, TypeNode & { sourceStart?: number }][]
 };
 
 export const languageGrammar = ohm.grammar(grammarSource);
@@ -37,8 +40,10 @@ const semantics = languageGrammar
 	.createSemantics()
 	.addOperation<TypeNode>("toType", {
 		Type_function(parameter, _arrow, result) {
+			parameter.source
 			return {
 				kind: "FunctionType",
+				sourceString: this.sourceString,
 				parameter: parameter.toType(),
 				result: result.toType(),
 			};
@@ -46,18 +51,19 @@ const semantics = languageGrammar
 		ProductType_product(left, _times, right) {
 			return {
 				kind: "ProductType",
+				sourceString: this.sourceString,
 				left: left.toType(),
 				right: right.toType(),
 			};
 		},
 		TypeAtom_nat(_) {
-			return { kind: "NatType" };
+			return { kind: "NatType", sourceString: this.sourceString };
 		},
 		TypeAtom_unit(_) {
-			return { kind: "UnitType" };
+			return { kind: "UnitType", sourceString: this.sourceString };
 		},
 		TypeAtom_paren(_open, type, _close) {
-			return type.toType();
+			return { ...type.toType(), sourceString: this.sourceString };
 		},
 	})
 	.addOperation<TermNode>("toTerm", {
@@ -117,7 +123,7 @@ const semantics = languageGrammar
 			return {
 				bindings: bindings.asIteration().children.map(binding => {
 					const [name, _colon, type] = binding.children;
-					return [name.sourceString, type.toType()];
+					return [name.sourceString, { ...type.toType(), sourceStart: type.source.startIdx }];
 				}),
 			};
 		},
