@@ -20,7 +20,7 @@ registerHooks({
 
 const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
 const { arenaFromType, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, typeToStringParts, unitLabel } = await import("../dist/arena.js");
-const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, sequencesFromTerm, solveConstraints, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
+const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, maximalSequences, sequencesFromTerm, solveConstraints, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
   const { arenaString, arenaTree } = arenaToStringAndTree(arenaFromType(parseType(source)));
@@ -193,18 +193,72 @@ test("backgrounds stop at foreign paths, unmatched paths, and spacers", () => {
 test("evaluates separate argument and result arena types", () => {
   for (const [resultType, resultKind] of [["nat", "natVar"], ["unit", "unit"]]) {
     const { sequences } = evalSequencesFromTypes(parseType("nat"), parseType(resultType));
+    assert.deepEqual(sequences.map(seq => seq.length), [2, 4]);
 
-    assert.equal(sequences.length, 1);
-    const [context, request, answer, result] = sequences[0];
-    assert.deepEqual(sequences[0].map(move => move.node.path), [
+    const maximal = maximalSequences(sequences);
+    assert.equal(maximal.length, 1);
+    const [context, request, answer, result] = maximal[0];
+    assert.deepEqual(maximal[0].map(move => move.node.path), [
       ["param"], ["param", "left", "param"], ["param", "left", "result"], ["result"],
     ]);
-    assert.deepEqual(sequences[0].map(move => move.back_edge), [undefined, 0, 1, undefined]);
+    assert.deepEqual(maximal[0].map(move => move.back_edge), [undefined, 0, 1, undefined]);
     assert.equal(request.label.kind, "natVar");
     assert.equal(result.label.kind, resultKind);
     assert.deepEqual(context.label.right, request.label);
     assert.deepEqual(answer.label, result.label);
   }
+});
+
+test("evaluates higher-order function arguments and results with deterministic copycat", () => {
+  const hoArgAll = evalSequencesFromTypes(parseType("unit -> unit"), parseType("nat")).sequences;
+  assert.equal(hoArgAll.length, 5);
+  assert.ok(hoArgAll.every(seq => seq.length % 2 === 0 && initLegalityState(seq)));
+  const hoArg = maximalSequences(hoArgAll);
+  assert.deepEqual(
+    hoArg.map(seq => seq.map(move => [move.node.path.join("."), move.back_edge])),
+    [
+      [
+        ["param", undefined],
+        ["param.left.param", 0],
+        ["param.left.param.param", 1],
+        ["param.right.param", 0],
+        ["param.right.result", 3],
+        ["param.left.param.result", 2],
+        ["param.left.result", 1],
+        ["result", undefined],
+      ],
+      [
+        ["param", undefined],
+        ["param.left.param", 0],
+        ["param.left.result", 1],
+        ["result", undefined],
+      ],
+    ],
+  );
+
+  const hoResultAll = evalSequencesFromTypes(parseType("nat"), parseType("nat -> nat")).sequences;
+  assert.deepEqual(hoResultAll.map(seq => seq.length), [2, 4, 6, 8]);
+  assert.ok(hoResultAll.every(seq => initLegalityState(seq)));
+  const hoResult = maximalSequences(hoResultAll);
+  assert.equal(hoResult.length, 1);
+  assert.deepEqual(
+    hoResult[0].map(move => [move.node.path.join("."), move.back_edge]),
+    [
+      ["param", undefined],
+      ["param.left.param", 0],
+      ["param.left.result", 1],
+      ["result", undefined],
+      ["result.param", 3],
+      ["param.left.result.param", 2],
+      ["param.left.result.result", 5],
+      ["result.result", 4],
+    ],
+  );
+
+  const hoBothAll = evalSequencesFromTypes(parseType("unit -> unit"), parseType("unit -> unit")).sequences;
+  assert.equal(hoBothAll.length, 12);
+  assert.ok(hoBothAll.every(seq => seq.length % 2 === 0 && initLegalityState(seq)));
+  assert.equal(maximalSequences(hoBothAll).length, 3);
 });
 
 test("enumerates interleavings for a typed term's context and result arenas", () => {
@@ -296,12 +350,54 @@ test("copies a singleton context or the selected component of a larger context",
   }
 });
 
+test("copies higher-order and product variables across all legal opponent branches", () => {
+  const hoAll = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment("f: (unit -> unit) -> nat |- f"))).sequences;
+  assert.equal(hoAll.length, 6);
+  assert.ok(hoAll.every(seq => seq.length % 2 === 0 && initLegalityState(seq)));
+  const ho = maximalSequences(hoAll);
+  assert.deepEqual(
+    ho.map(seq => seq.map(move => [move.node.path.join("."), move.back_edge])),
+    [
+      [
+        ["param", undefined],
+        ["result", undefined],
+        ["result.param", 1],
+        ["param.param", 0],
+        ["param.param.param", 3],
+        ["result.param.param", 2],
+        ["result.param.result", 5],
+        ["param.param.result", 4],
+        ["param.result", 3],
+        ["result.result", 2],
+      ],
+      [
+        ["param", undefined],
+        ["result", undefined],
+        ["result.param", 1],
+        ["param.param", 0],
+        ["param.result", 3],
+        ["result.result", 2],
+      ],
+    ],
+  );
+
+  const productAll = sequencesFromTerm(
+    typingJudgmentToTypedTerm(parseTypingJudgment("x: (nat -> nat) x (unit -> unit) |- x")),
+  ).sequences;
+  assert.ok(productAll.every(seq => seq.length % 2 === 0 && initLegalityState(seq)));
+  const product = maximalSequences(productAll);
+  assert.equal(product.length, 2);
+  assert.ok(product.every(seq => seq.length === 10));
+});
+
 test("curries a closed lambda from its parameter arena", () => {
   for (const [parameterType, labelKind] of [["nat", "natVar"], ["(nat x unit)", "pair"]]) {
     const source = `|- \\x: ${parameterType}. x`;
     const { contextArena, resultArena, sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(source)));
     assert.deepEqual(contextArena.label, unitLabel);
-    const [contextMove, , parameterMove, resultMove] = sequences[0];
+    assert.deepEqual(sequences.map(seq => seq.length), [2, 4]);
+    const [maximal] = maximalSequences(sequences);
+    const [contextMove, , parameterMove, resultMove] = maximal;
     assert.deepEqual(contextMove.label, unitLabel);
     assert.equal(parameterMove.node, resultArena.children[0]);
     assert.equal(parameterMove.label.kind, labelKind);
@@ -318,10 +414,54 @@ test("curries nested moves without losing their justifiers", () => {
     [String.raw`f: nat -> nat |- \x: nat. f 2`, [undefined, undefined, 1, 0, 3, 2]],
   ]) {
     const { sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(source)));
-    assert.equal(sequences.length, 1, source);
-    assert.deepEqual(sequences[0].map(move => move.back_edge), expected, source);
-    assert.ok(initLegalityState(sequences[0]), source);
+    assert.deepEqual(sequences.map(seq => seq.length), [2, 4, 6], source);
+    assert.ok(sequences.every(seq => initLegalityState(seq)), source);
+    const maximal = maximalSequences(sequences);
+    assert.equal(maximal.length, 1, source);
+    assert.deepEqual(maximal[0].map(move => move.back_edge), expected, source);
   }
+});
+
+test("computes strategy for (\\f: unit -> unit. 5) (\\x: unit. x)", () => {
+  const source = String.raw`|- (\f: unit -> unit. 5) (\x: unit. x)`;
+  const { sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(source)));
+
+  assert.equal(sequences.length, 1);
+  const [sequence] = sequences;
+  assert.deepEqual(sequence.map(move => move.node.path), [["param"], ["result"]]);
+  assert.deepEqual(sequence.map(move => move.label), [unitLabel, { kind: "literal", value: 5 }]);
+  assert.deepEqual(sequence.map(move => move.back_edge), [undefined, undefined]);
+  assert.ok(initLegalityState(sequence));
+});
+
+test("computes strategy for (\\f: nat -> nat. f (f 0)) (\\x: nat. x)", () => {
+  const source = String.raw`|- (\f: nat -> nat. f (f 0)) (\x: nat. x)`;
+  const { sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(source)));
+
+  assert.equal(sequences.length, 1);
+  const [sequence] = sequences;
+  assert.deepEqual(sequence.map(move => move.node.path), [["param"], ["result"]]);
+  assert.deepEqual(sequence.map(move => move.label), [unitLabel, { kind: "literal", value: 0 }]);
+  assert.deepEqual(sequence.map(move => move.back_edge), [undefined, undefined]);
+  assert.ok(initLegalityState(sequence));
+});
+
+test("evaluates applications that ignore higher-order arguments via even-prefix-closed strategies", () => {
+  const nestedSource = String.raw`|- (\f: (unit -> unit) -> nat. \g: unit -> unit. f g) (\h: unit -> unit. 5) (\x: unit. x)`;
+  const { sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(nestedSource)));
+  assert.deepEqual(sequences.map(sequence => sequence.map(move => move.label)), [
+    [unitLabel, { kind: "literal", value: 5 }],
+  ]);
+
+  // Open higher-order application retains both even prefixes and filters alpha-equivalent prefixes in maximalSequences
+  const open = sequencesFromTerm(
+    typingJudgmentToTypedTerm(parseTypingJudgment(String.raw`f: nat -> nat, x: nat |- (\g: nat -> nat. g x) f`)),
+  ).sequences;
+  assert.deepEqual(open.map(seq => seq.length), [2, 4]);
+  assert.ok(open.every(seq => initLegalityState(seq)));
+  const openMax = maximalSequences(open);
+  assert.equal(openMax.length, 1);
+  assert.equal(openMax[0].length, 4);
 });
 
 test("composes identical visible plays only once", () => {

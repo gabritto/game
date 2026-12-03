@@ -182,6 +182,27 @@ test("decodes closed literal strategies", () => {
   }
 });
 
+test("evaluates application ignoring a function argument (\\f: unit -> unit. 5) (\\x: unit. x)", () => {
+  const term: TermNode = {
+    kind: "Application",
+    callee: {
+      kind: "Lambda",
+      parameter: "f",
+      parameterType: functionType(unitType, unitType),
+      body: { kind: "NumberLiteral", value: 5 },
+    },
+    argument: {
+      kind: "Lambda",
+      parameter: "x",
+      parameterType: unitType,
+      body: { kind: "Variable", name: "x" },
+    },
+  };
+  const typedTerm = typingJudgmentToTypedTerm({ context: { bindings: [] }, term });
+  assert.equal(interpretTerm(term), 5);
+  assert.equal(strategyToValue(sequencesFromTerm(typedTerm)), 5);
+});
+
 test("term interpretation agrees with strategy interpretation", () => {
   fc.assert(fc.property(closedGroundTerm, ({ term }) => {
     const expected = interpretTerm(term);
