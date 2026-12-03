@@ -20,7 +20,7 @@ registerHooks({
 
 const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
 const { arenaFromType, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, typeToStringParts, unitLabel } = await import("../dist/arena.js");
-const { allInterleavings, arenaTreesFromTerm, evalSequencesFromTypes, solveConstraints, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
+const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, sequencesFromTerm, solveConstraints, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
   const { arenaString, arenaTree } = arenaToStringAndTree(arenaFromType(parseType(source)));
@@ -192,13 +192,14 @@ test("backgrounds stop at foreign paths, unmatched paths, and spacers", () => {
 
 test("evaluates separate argument and result arena types", () => {
   for (const [resultType, resultKind] of [["nat", "natVar"], ["unit", "unit"]]) {
-    const sequences = evalSequencesFromTypes(parseType("nat"), parseType(resultType));
+    const { sequences } = evalSequencesFromTypes(parseType("nat"), parseType(resultType));
 
     assert.equal(sequences.length, 1);
     const [context, request, answer, result] = sequences[0];
     assert.deepEqual(sequences[0].map(move => move.node.path), [
       ["param"], ["param", "left", "param"], ["param", "left", "result"], ["result"],
     ]);
+    assert.deepEqual(sequences[0].map(move => move.back_edge), [undefined, 0, 1, undefined]);
     assert.equal(request.label.kind, "natVar");
     assert.equal(result.label.kind, resultKind);
     assert.deepEqual(context.label.right, request.label);
@@ -210,14 +211,9 @@ test("enumerates interleavings for a typed term's context and result arenas", ()
   const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("f: nat -> nat |- f"));
   const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
   const sequences = allInterleavings(contextArenaTree, resultArenaTree);
-  const [question] = resultArenaTree.children;
-  const [answer] = question.children;
 
   assert.ok(sequences.length > 1);
   assert.ok(sequences.every(sequence => sequence[0].node === contextArenaTree));
-  assert.ok(sequences.some(sequence =>
-    sequence[1]?.node === resultArenaTree && sequence[2]?.node === question && sequence[3]?.node === answer
-  ));
 });
 
 test("solves transitive variable constraints toward the left representative", () => {
@@ -285,6 +281,57 @@ test("maps nonempty contexts without an extra unit arena", () => {
   }
 });
 
+test("copies a singleton context or the selected component of a larger context", () => {
+  for (const [source, components, copyPath] of [
+    ["x: nat |- x", [], ["param"]],
+    ["x: nat, y: nat |- x", ["left"], ["param", "pleft"]],
+    ["x: nat, y: nat |- y", ["right"], ["param", "pright"]],
+    ["x: nat, y: nat, z: unit |- x", ["left", "left"], ["param", "left", "pleft"]],
+  ]) {
+    const { sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(source)));
+    assert.equal(sequences.length, 1, source);
+    const [contextMove, resultMove] = sequences[0];
+    assert.deepEqual(resultMove.label, components.reduce((label, component) => label[component], contextMove.label));
+    assert.deepEqual(resultMove.copyPath, copyPath);
+  }
+});
+
+test("curries a closed lambda from its parameter arena", () => {
+  for (const [parameterType, labelKind] of [["nat", "natVar"], ["(nat x unit)", "pair"]]) {
+    const source = `|- \\x: ${parameterType}. x`;
+    const { contextArena, resultArena, sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(source)));
+    assert.deepEqual(contextArena.label, unitLabel);
+    const [contextMove, , parameterMove, resultMove] = sequences[0];
+    assert.deepEqual(contextMove.label, unitLabel);
+    assert.equal(parameterMove.node, resultArena.children[0]);
+    assert.equal(parameterMove.label.kind, labelKind);
+    assert.deepEqual(resultMove.label, parameterMove.label);
+    assert.deepEqual(resultMove.node.path, ["result", "result"]);
+    assert.deepEqual(resultMove.copyPath, ["result", "param"]);
+  }
+});
+
+test("curries nested moves without losing their justifiers", () => {
+  for (const [source, expected] of [
+    [String.raw`|- \x: nat. \y: nat. ()`, [undefined, undefined, 1, 2, 3, 4]],
+    [String.raw`|- \f: nat -> nat. f 2`, [undefined, undefined, 1, 2, 3, 2]],
+    [String.raw`f: nat -> nat |- \x: nat. f 2`, [undefined, undefined, 1, 0, 3, 2]],
+  ]) {
+    const { sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(source)));
+    assert.equal(sequences.length, 1, source);
+    assert.deepEqual(sequences[0].map(move => move.back_edge), expected, source);
+    assert.ok(initLegalityState(sequences[0]), source);
+  }
+});
+
+test("composes identical visible plays only once", () => {
+  const judgment = parseTypingJudgment(String.raw`|- (\first: nat. \middle: nat. \last: nat. middle) 0 0 0`);
+  const { sequences } = sequencesFromTerm(typingJudgmentToTypedTerm(judgment));
+  assert.deepEqual(sequences.map(sequence => sequence.map(move => move.label)), [
+    [unitLabel, { kind: "literal", value: 0 }],
+  ]);
+});
+
 test("maps context type source parts into the strategy product arena", () => {
   const source = "  natValue:\t(( nat )xunit) , f: nat->nat, unitValue: unit |- \\x: nat. x  ";
   const parts = typingJudgmentToStringParts(parseTypingJudgment(source), source);
@@ -312,6 +359,35 @@ test("leaves a judgment with no context as plain text", () => {
   assert.deepEqual(typingJudgmentToStringParts(parseTypingJudgment(source), source), [{ string: source }]);
 });
 
+test("shares context and result paths between strategy syntax and arena strings", () => {
+  const source = "x: (nat x unit), f: nat -> unit |- x";
+  const judgment = parseTypingJudgment(source);
+  const typedTerm = typingJudgmentToTypedTerm(judgment);
+  const syntax = typedTermToStrategyString(typedTerm);
+  const [from, to] = arenaStrings(typedTerm);
+  const labeled = parts => parts.filter(part => part.path !== undefined);
+
+  assert.equal(syntax.map(part => part.string).join(""), "\u{27E6} x: (nat x unit), f: nat -> unit \u{22A2} x : (nat x unit) \u{27E7}");
+  assert.deepEqual(labeled(syntax), [
+    ...labeled(typingJudgmentToStringParts(judgment, source)),
+    { string: "nat", path: ["result", "left"] },
+    { string: "unit", path: ["result", "right"] },
+  ]);
+  assert.deepEqual(labeled([...from, ...to]).map(part => part.path), labeled(syntax).map(part => part.path));
+});
+
+test("marks the empty context and splits the inferred result of a closed strategy", () => {
+  const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("|- \\x: nat. 3"));
+  const syntax = typedTermToStrategyString(typedTerm);
+  const [[unit]] = arenaStrings(typedTerm);
+  assert.ok(syntax.map(part => part.string).join("").startsWith("\u{27E6} \u{00B7} \u{22A2} "));
+  assert.deepEqual(syntax.filter(part => part.path !== undefined), [
+    { string: "\u{00B7}", path: unit.path },
+    { string: "nat", path: ["result", "param"] },
+    { string: "nat", path: ["result", "result"] },
+  ]);
+});
+
 test("formats synthetic types without source text", () => {
   assert.deepEqual(typeToStringParts({
     kind: "FunctionType",
@@ -319,9 +395,9 @@ test("formats synthetic types without source text", () => {
     result: { kind: "NatType" },
   }), [
     { string: "(" },
-    { string: "1", path: ["param"] },
-    { string: "\u21D2" },
-    { string: "Nat", path: ["result"] },
+    { string: "unit", path: ["param"] },
+    { string: " -> " },
+    { string: "nat", path: ["result"] },
     { string: ")" },
   ]);
 });

@@ -19,6 +19,7 @@ registerHooks({
 
 const { unitLabel } = await import("../dist/arena.js");
 const {
+  allInterleavings,
   initLegalityState,
   pairSequence,
   pairSequences,
@@ -131,6 +132,48 @@ test("pairs ground values without duplicating empty tail chunks and unifies cont
   assert.deepEqual(seq[0].label, pair(unitLabel, nvar(0)));
   assert.deepEqual(seq[1].label, pair(nvar(0), lit(5)));
   assert.equal(seq[1].back_edge, undefined);
+});
+
+test("deduplicates complete pairs without merging distinct labels or copy paths", () => {
+  const firstContext = makeNode(["param"], "opponent", "answer");
+  const secondContext = makeNode(["param"], "opponent", "answer");
+  const firstResult = makeNode(["result"], "proponent", "answer", nvar(0));
+  const secondResult = makeNode(["result"], "proponent", "answer");
+  const leftCopy = ["param", "pleft"];
+  const rightCopy = ["param", "pright"];
+  const play = (label, copyPath) => [move(firstContext), { ...move(firstResult, label), copyPath }];
+
+  const { sequences } = pairSequences({
+    contextArena: firstContext,
+    resultArena: firstResult,
+    sequences: [
+      play(lit(1), leftCopy),
+      play({ value: 1, kind: "literal" }, [...leftCopy]),
+      play(lit(1), rightCopy),
+      play(lit(2), leftCopy),
+    ],
+  }, {
+    contextArena: secondContext,
+    resultArena: secondResult,
+    sequences: [[move(secondContext), move(secondResult)]],
+  });
+
+  assert.deepEqual(sequences.map(([, result]) => [result.label.left, result.copyPath.left]), [
+    [lit(1), leftCopy], [lit(1), rightCopy], [lit(2), leftCopy],
+  ]);
+});
+
+test("deduplicates equivalent arena interleavings", () => {
+  const call = () => makeNode(["param", "param"], "proponent", "question", unitLabel, [
+    makeNode(["param", "result"], "opponent", "answer"),
+  ]);
+  const context = makeNode(["param"], "opponent", "answer", unitLabel, [call(), call()]);
+  const result = makeNode(["result"], "proponent", "answer");
+
+  const sequences = allInterleavings(context, result);
+  assert.deepEqual(sequences.map(sequence => sequence.map(move => move.back_edge)), [
+    [undefined, 0, 1, 0, 3, undefined],
+  ]);
 });
 
 test("concatenates non-initial context calls sequentially and shifts s2 back pointers", () => {

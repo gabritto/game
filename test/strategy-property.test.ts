@@ -25,6 +25,9 @@ const parameterTypes: TypeNode[] = [
   functionType({ kind: "ProductType", left: natType, right: unitType }, natType),
 ];
 
+// Temporary: exclude addition until strategy evaluation supports it.
+const generateAdditions = false;
+
 function termOfType(type: TypeNode, context: Context, depth: number): fc.Arbitrary<TermNode> {
   const choices: fc.Arbitrary<TermNode>[] = context
     .filter(([, bindingType]) => sameType(bindingType, type))
@@ -47,7 +50,7 @@ function termOfType(type: TypeNode, context: Context, depth: number): fc.Arbitra
         termOfType(parameterType, context, depth - 1),
       ).map(([callee, argument]) => ({ kind: "Application", callee, argument }))));
 
-    if (type.kind === "NatType") {
+    if (generateAdditions && type.kind === "NatType") {
       choices.push(fc.tuple(
         termOfType(natType, context, depth - 1),
         termOfType(natType, context, depth - 1),

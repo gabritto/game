@@ -1,7 +1,7 @@
 import type { TermNode, TypeNode, TypingJudgment, ContextNode, FunctionType, ProductType } from "./parser.ts";
 import * as d3 from "d3";
 import {
-    type ArenaTree, type Arena, type ArenaPath, type Component, type Label,
+    type ArenaTree, type Arena, type ArenaPath, type ArenaString, type Component, type Label,
     arenaFromType, arenaToTree, unitLabel, arenaToStringAndTree, getLabelParts, typeToStringParts,
     type LiteralValue,
     type VarIndex,
@@ -37,8 +37,9 @@ function contextToType(context: Context): Type {
     );
 }
 
-function contextBindingPairPath(bindingCount: number, index: number): ArenaPath {
-    return ["param", ...Array<"left">(bindingCount - index - 1).fill("left")];
+function contextBindingPath(bindingCount: number, index: number): ArenaPath {
+    const prefix: ArenaPath = ["param", ...Array<"left">(bindingCount - index - 1).fill("left")];
+    return index === 0 ? prefix : [...prefix, "right"];
 }
 
 type TypedTerm = {
@@ -105,7 +106,9 @@ function typeCheck(context: Context, term: Term): CheckResult {
             const argumentType = typeCheck(context, term.argument);
             if (argumentType.kind === "error") return argumentType;
             if (calleeType.type.kind === "FunctionType") {
-                return typesAreEqual(calleeType.type.parameter, argumentType.type);
+                const paramCheck = typesAreEqual(calleeType.type.parameter, argumentType.type);
+                if (paramCheck.kind === "error") return paramCheck;
+                return { kind: "ok", type: (calleeType.type as FunctionType).result };
             } else {
                 return { kind: "error", message: `Expected a function, got ${calleeType.type.kind}` };
             }
@@ -158,22 +161,13 @@ function getArenas(typedTerm: TypedTerm): StrategyArenas {
 
 // === Strategy strings ===
 
-function typeToString(type: Type): string {
-    switch (type.kind) {
-        case "NatType":
-            return "nat";
-        case "UnitType":
-            return "unit";
-        case "FunctionType":
-            return `(${typeToString(type.parameter)} -> ${typeToString(type.result)})`;
-        case "ProductType":
-            return `(${typeToString(type.left)} x ${typeToString(type.right)})`;
-    }
-}
+function contextToStringParts(context: Context): TypeString {
+    if (context.length === 0) return [{ string: "\u{00B7}", path: ["param"] }];
 
-// TODO: should return string parts for types w/ id and all
-function contextToString(context: Context): string {
-    return context.map(([variable, type]) => `${variable}: ${typeToString(type)}`).join(", ");
+    return context.flatMap(([variable, type], index) => [
+        { string: `${index === 0 ? "" : ", "}${variable}: ` },
+        ...typeToStringParts(type, contextBindingPath(context.length, index)),
+    ]);
 }
 
 export function typingJudgmentToStringParts(judgment: TypingJudgment, source: string): TypeString {
@@ -183,8 +177,7 @@ export function typingJudgmentToStringParts(judgment: TypingJudgment, source: st
     for (const [index, [, type]] of bindings.entries()) {
         const { sourceStart, sourceString } = type;
         if (sourceStart === undefined || sourceString === undefined) continue;
-        const pairPath = contextBindingPairPath(bindings.length, index);
-        const path: ArenaPath = index === 0 ? pairPath : [...pairPath, "right"];
+        const path = contextBindingPath(bindings.length, index);
         parts.push({ string: source.slice(offset, sourceStart) }, ...typeToStringParts(type, path));
         offset = sourceStart + sourceString.length;
     }
@@ -200,8 +193,10 @@ function termToString(term: Term): string {
             return term.name;
         case "Application":
             return `(${termToString(term.callee)} ${termToString(term.argument)})`;
-        case "Lambda":
-            return `(λ${term.parameter}: ${typeToString(term.parameterType)}. ${termToString(term.body)})`;
+        case "Lambda": {
+            const parameterType = typeToStringParts(term.parameterType).map(part => part.string).join("");
+            return `(λ${term.parameter}: ${parameterType}. ${termToString(term.body)})`;
+        }
         case "UnitLiteral":
             return "()";
         case "Addition":
@@ -211,20 +206,26 @@ function termToString(term: Term): string {
     }
 }
 
-export function typedTermToStrategyString(typedTerm: TypedTerm): string {
-    return `\u{27E6} ${contextToString(typedTerm.context)} \u{22A2} ${termToString(typedTerm.term)} : ${typeToString(typedTerm.type)} \u{27E7}`;
+export function typedTermToStrategyString(typedTerm: TypedTerm): TypeString {
+    return [
+        { string: "\u{27E6} " },
+        ...contextToStringParts(typedTerm.context),
+        { string: ` \u{22A2} ${termToString(typedTerm.term)} : ` },
+        ...typeToStringParts(typedTerm.type, ["result"]),
+        { string: " \u{27E7}" },
+    ];
 }
 
-export function typedTermToRecursiveStrategyString(typedTerm: TypedTerm): string {
+function typedTermToRecursiveStrategyString(typedTerm: TypedTerm): string {
     throw new Error("TODO");
 }
 
-// TEMPORARY: Should return arena strings
-export function arenaStrings(typedTerm: TypedTerm): [string, string] {
+export function arenaStrings(typedTerm: TypedTerm): [ArenaString, ArenaString] {
     const arenas = getArenas(typedTerm);
     return [
-        arenaToStringAndTree(arenas.from).arenaString.map(part => part.string).join(""),
-        arenaToStringAndTree(arenas.to).arenaString.map(part => part.string).join("")];
+        arenaToStringAndTree(arenas.from, ["param"]).arenaString,
+        arenaToStringAndTree(arenas.to, ["result"]).arenaString,
+    ];
 }
 
 type CopyPairComponent = "pleft" | "pright";
@@ -246,6 +247,46 @@ type SequencesResult = {
     contextArena: ArenaTree;
     resultArena: ArenaTree;
 };
+
+function labelKey(label: Label): unknown {
+    switch (label.kind) {
+        case "unit": return label.kind;
+        case "literal": return [label.kind, label.value];
+        case "natVar": return [label.kind, label.index];
+        case "pair": return [label.kind, labelKey(label.left), labelKey(label.right)];
+    }
+}
+
+function copyPathKey(path: CopyPath | undefined): unknown {
+    if (path === undefined) return null;
+    if ("left" in path || "right" in path) {
+        return [
+            "left" in path ? copyPathKey(path.left) : null,
+            "right" in path ? copyPathKey(path.right) : null,
+        ];
+    }
+    return path;
+}
+
+function collectUniqueSequences() {
+    const sequences: Sequence[] = [];
+    const seen = new Set<string>();
+    function add(sequence: Sequence): void {
+        const key = JSON.stringify(sequence.map(({ node, label, back_edge, copyPath }) =>
+            [node.path, node.op, node.qa, labelKey(label), back_edge, copyPathKey(copyPath)]));
+        if (seen.has(key)) return;
+        seen.add(key);
+        sequences.push(sequence);
+    }
+    return { sequences, add };
+}
+
+function dedupeSequences(candidates: Sequence[]): Sequence[] {
+    if (candidates.length < 2) return candidates;
+    const { sequences, add } = collectUniqueSequences();
+    candidates.forEach(add);
+    return sequences;
+}
 
 function typeToArenaTree(type: Type, kind: "param" | "result"): ArenaTree {
     const arena = arenaFromType(type);
@@ -524,19 +565,11 @@ export function pairSequences(firstResult: SequencesResult, secondResult: Sequen
     }
 
     // 3. Pair sequences;
-    const sequences: Sequence[] = [];
-    const seenPartial = new Set<string>();
-    const pushPartialUnique = (seq: Sequence) => {
-        const key = JSON.stringify(seq.map(m => [m.node.path, m.node.op, m.node.qa, m.label, m.back_edge]));
-        if (!seenPartial.has(key)) {
-            seenPartial.add(key);
-            sequences.push(seq);
-        }
-    };
+    const { sequences, add } = collectUniqueSequences();
 
     for (const seq1 of firstResult.sequences) {
         if (seq1.length === 0 || !seq1.some(move => move.node.path[0] === "result")) {
-            pushPartialUnique(seq1);
+            add(seq1);
             continue;
         }
         for (const seq2 of secondResult.sequences) {
@@ -547,12 +580,7 @@ export function pairSequences(firstResult: SequencesResult, secondResult: Sequen
                 }
                 return seqNode;
             });
-            const paired = pairSequence(seq1, newSeq2, pairedArena);
-            if (seq2.some(move => move.node.path[0] === "result")) {
-                sequences.push(...paired);
-            } else {
-                paired.forEach(pushPartialUnique);
-            }
+            pairSequence(seq1, newSeq2, pairedArena).forEach(add);
         }
     }
 
@@ -694,7 +722,7 @@ export function pairSequence(seq1: Sequence, seq2: Sequence, pairedArena: ArenaT
         return { state: nextState, indexMap: nextMap };
     };
 
-    const result: Sequence[] = [];
+    const { sequences: result, add } = collectUniqueSequences();
 
     // Interleave all possible chunks that end right before an O-move in the tensor component,
     // and filter out interleavings that are invalid, i.e. break well-bracketing or visibility constraints.
@@ -713,7 +741,7 @@ export function pairSequence(seq1: Sequence, seq2: Sequence, pairedArena: ArenaT
                 finalState = tryAppendChunk(state, seq2, curMap2, tail2)?.state;
             }
             if (finalState) {
-                result.push(substSequenceWorker(finalState.sequence, solution));
+                add(substSequenceWorker(finalState.sequence, solution));
             }
             return;
         }
@@ -756,7 +784,7 @@ export function evalSequencesFromTypes(argumentType: Type, resultType: Type): Se
 // Result arena: B
 function evalSequences(contextArena: ArenaTree, resultArena: ArenaTree): Sequence[] {
     const allSeqs = allInterleavings(contextArena, resultArena);
-    const evalSeqs = [];
+    const { sequences: evalSeqs, add } = collectUniqueSequences();
     for (const seq of allSeqs) {
         const projectedA1 = projectSequence(seq, ["param", "right"], true);
         const projectedA0 = projectSequence(seq, ["param", "left", "param"]);
@@ -773,7 +801,7 @@ function evalSequences(contextArena: ArenaTree, resultArena: ArenaTree): Sequenc
         if (!evalSeq) {
             continue;
         }
-        evalSeqs.push(evalSeq);
+        add(evalSeq);
     }
     return evalSeqs;
 }
@@ -791,7 +819,7 @@ function projectRightNode(seqNode: SequenceNode): SequenceNode {
 
 // A -> B ; B -> C
 function composeSequences(seqs1: Sequence[], seqs2: Sequence[]): Sequence[] {
-    const composed: Sequence[] = [];
+    const { sequences: composed, add } = collectUniqueSequences();
     for (const seq1 of seqs1) {
         for (const seq2 of seqs2) {
             const B0 = projectSequence(seq1, ["result"]);
@@ -801,19 +829,24 @@ function composeSequences(seqs1: Sequence[], seqs2: Sequence[]): Sequence[] {
                 continue;
             }
 
-            let result: Sequence | undefined = [];
+            const result: Sequence = [];
+            const firstIndices = new Map<number, number>();
+            const secondIndices = new Map<number, number>();
+            const appendMove = (move: SequenceNode, index: number, indices: Map<number, number>) => {
+                const back_edge = move.back_edge === undefined ? undefined : indices.get(move.back_edge);
+                indices.set(index, result.length);
+                result.push({ ...move, back_edge });
+            };
             let i = 0;
             let j = 0;
-            // TODO?: compose back_edges through B?
-            // No need for now b/c Honda's strategies are between two distinct arenas.
             while (i < seq1.length || j < seq2.length) {
                 if (i < seq1.length && seq1[i].node.path[0] === "param") { // A
-                    result.push(seq1[i]);
+                    appendMove(seq1[i], i, firstIndices);
                     i++;
                     continue;
                 }
                 if (j < seq2.length && seq2[j].node.path[0] === "result") { // C
-                    result.push(seq2[j]);
+                    appendMove(seq2[j], j, secondIndices);
                     j++;
                     continue;
                 }
@@ -822,11 +855,10 @@ function composeSequences(seqs1: Sequence[], seqs2: Sequence[]): Sequence[] {
                 j++;
             }
 
-            result = substSequence(result, BResult.constraints);
-            if (!result) {
-                continue;
+            const substituted = substSequence(result, BResult.constraints);
+            if (substituted) {
+                add(substituted);
             }
-            composed.push(result);
         }
     }
     return composed;
@@ -979,7 +1011,7 @@ type lambdaTerm = TypedTerm & { term: { kind: "Lambda" } };
 function sequencesFromLambda(typedLambdaTerm: lambdaTerm): SequencesResult {
     const recursiveTerm = recurseLambdaTerm(typedLambdaTerm);
     const recursiveResult = sequencesFromTerm(recursiveTerm);
-    return currySequences(recursiveResult);
+    return currySequences(recursiveResult, typedLambdaTerm.context.length > 0);
 }
 
 // [[ .. |- \x: T. t : T -> T1]] --> [[ .. x: T |- t : T1]]
@@ -991,9 +1023,9 @@ function recurseLambdaTerm(typedLambdaTerm: lambdaTerm): TypedTerm {
     return { context: newContext, contextType: newContextType, term: newTerm, type: newType };
 }
 
-function currySequences(recursiveResult: SequencesResult): SequencesResult {
+function currySequences(recursiveResult: SequencesResult, hasOuterContext: boolean): SequencesResult {
     const { sequences, contextArena, resultArena } = recursiveResult;
-    return currySequencesWorker(sequences, contextArena, resultArena);
+    return currySequencesWorker(sequences, contextArena, resultArena, hasOuterContext);
 }
 
 // NOTE: updates paths *in place*
@@ -1004,14 +1036,13 @@ function updatePath(arenaTree: ArenaTree, updater: (path: ArenaPath) => ArenaPat
 }
 
 // [[ .. |- \x: T. t : T -> T1]] --> [[ .. x: T |- t : T1]]
-function currySequencesWorker(seqs: Sequence[], contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): SequencesResult {
+function currySequencesWorker(seqs: Sequence[], contextArenaTree: ArenaTree, resultArenaTree: ArenaTree, hasOuterContext: boolean): SequencesResult {
     const remapArenaPath = (path: ArenaPath): ArenaPath => {
         const [root, side, ...rest] = path;
-        if (root === "param" && side === "left") {
-            return ["param", ...rest];
-        }
-        if (root === "param" && side === "right") {
-            return ["result", "param", ...rest];
+        if (root === "param") {
+            if (!hasOuterContext) return ["result", ...path];
+            if (side === "left") return ["param", ...rest];
+            if (side === "right") return ["result", "param", ...rest];
         }
         if (root === "result") {
             return ["result", ...path];
@@ -1040,34 +1071,40 @@ function currySequencesWorker(seqs: Sequence[], contextArenaTree: ArenaTree, res
         if (selector === undefined) {
             return remapArenaPath(arenaPath);
         }
-        if (arenaPath.length === 1 && arenaPath[0] === "param") {
+        if (hasOuterContext && arenaPath.length === 1 && arenaPath[0] === "param") {
             return remapArenaPath(["param", selector === "pleft" ? "left" : "right"]); // TODO?: would be cleaner to also consider this case in remapArenaPath?
         }
         return [...remapArenaPath(arenaPath), selector];
     };
 
-    if (contextArenaTree.label.kind !== "pair") {
-        throw new Error("Expected a paired context label when currying");
-    }
-    const { left: contextLabel, right: parameterLabel } = contextArenaTree.label;
-    const rightChildren = contextArenaTree.children?.filter(child => startsWith(child.path, ["param", "right"]));
-    const newCtxChildren = contextArenaTree.children?.filter(child => !startsWith(child.path, ["param", "right"]));
+    const splitContextLabel = (label: Label): [Label, Label] => {
+        if (!hasOuterContext) return [unitLabel, label];
+        if (label.kind !== "pair") throw new Error("Expected a paired context label when currying");
+        return [label.left, label.right];
+    };
+    const [contextLabel, parameterLabel] = splitContextLabel(contextArenaTree.label);
+    const parameterChildren = hasOuterContext
+        ? contextArenaTree.children?.filter(child => startsWith(child.path, ["param", "right"]))
+        : contextArenaTree.children;
+    const newCtxChildren = hasOuterContext
+        ? contextArenaTree.children?.filter(child => !startsWith(child.path, ["param", "right"]))
+        : undefined;
     newCtxChildren?.forEach(child => updatePath(child, remapArenaPath));
 
-    const newContextArenaTree = {
+    const newContextArenaTree: ArenaTree = hasOuterContext ? {
         ...contextArenaTree,
         label: contextLabel,
         children: newCtxChildren,
         aggregate: hasAnyNat(contextLabel) ? true : undefined,
-    } as const;
+    } : typeToArenaTree({ kind: "UnitType" }, "param");
 
     const oldResultArenaTree = resultArenaTree;
     updatePath(oldResultArenaTree, remapArenaPath);
-    rightChildren?.forEach(child => updatePath(child, remapArenaPath));
+    parameterChildren?.forEach(child => updatePath(child, remapArenaPath));
 
     const rootParam: ArenaTree = {
         label: parameterLabel,
-        children: [oldResultArenaTree],
+        children: [...(parameterChildren ?? []), oldResultArenaTree],
 
         path: ["result", "param"],
 
@@ -1087,8 +1124,9 @@ function currySequencesWorker(seqs: Sequence[], contextArenaTree: ArenaTree, res
     };
 
     const newSeqs = seqs.map(seq => {
+        const [initialContext, initialParameter] = splitContextLabel(seq[0].label);
         const newFirst: SequenceNode = {
-            label: (seq[0].label as PairLabel).left,
+            label: initialContext,
             node: newContextArenaTree,
             // Cannot have copy ids here
         };
@@ -1103,25 +1141,32 @@ function currySequencesWorker(seqs: Sequence[], contextArenaTree: ArenaTree, res
         };
 
         const newThird: SequenceNode = {
-            label: (seq[0].label as PairLabel).right,
+            label: initialParameter,
             node: rootParam,
             back_edge: 1, // newSecond
         };
 
-        const newSeq = seq.slice(1).map(node => node.copyPath === undefined
-            ? node
-            : { ...node, copyPath: remapCopyPath(node.copyPath) });
-        newSeq[0] = {
-            ...newSeq[0],
-            back_edge: 2, // newThird
-        }
-
-        const result = [newFirst, newSecond, newThird, ...newSeq];
-        return result;
+        const prefix = [newFirst, newSecond, newThird];
+        const parameterIndex = prefix.length - 1;
+        const newSeq = seq.slice(1).map(move => {
+            const { back_edge: oldPointer, copyPath } = move;
+            let back_edge = parameterIndex;
+            if (oldPointer === 0 && move.node.path[0] === "param") {
+                back_edge = 0;
+            } else if (oldPointer !== undefined && oldPointer !== 0) {
+                back_edge = oldPointer + parameterIndex;
+            }
+            return {
+                ...move,
+                back_edge,
+                ...(copyPath === undefined ? {} : { copyPath: remapCopyPath(copyPath) }),
+            };
+        });
+        return [...prefix, ...newSeq];
     });
 
     return {
-        sequences: newSeqs,
+        sequences: dedupeSequences(newSeqs),
         contextArena: newContextArenaTree,
         resultArena: newResultArenaTree,
     };
@@ -1136,7 +1181,7 @@ function sequencesFromVariable(
 ): Sequence[] {
     const index = context.findLastIndex(([key, _]) => key === name);
     const projection: projectionInfo = {
-        pairPath: contextBindingPairPath(context.length, index),
+        bindingPath: contextBindingPath(context.length, index),
     };
     const originalSequences = copycatSequences(contextArenaTree, resultArenaTree, projection);
     return originalSequences;
@@ -1177,7 +1222,7 @@ function copycatSequences(contextArenaTree: ArenaTree, resultArenaTree: ArenaTre
     //     }
     //     return withInterleavings;
     // }
-    return simplifiedSequences;
+    return dedupeSequences(simplifiedSequences);
 }
 
 // // Return a narrowed version of the original sequence that matches the subsequence.
@@ -1264,7 +1309,7 @@ type CopycatArenas = {
 }
 
 type projectionInfo = {
-    pairPath: ArenaPath;
+    bindingPath: ArenaPath;
 }
 
 function startsWith(path: ArenaPath, prefix: ArenaPath): boolean {
@@ -1293,8 +1338,7 @@ function copycatWorker(
         const results = [];
         let pathPrefix: ArenaPath | undefined;
         if (projection !== undefined && seq.length > 0 && arenaKind === "from") {
-            // Second time we are back in the to arena: pick only children in the right component
-            pathPrefix = [...projection.pairPath, "right"];
+            pathPrefix = projection.bindingPath;
             projection = undefined;
         }
         for (const child of arena.children!) {
@@ -1320,8 +1364,12 @@ function copycatWorker(
     let copyPath: CopyArenaPath = otherArena.path;
     if (projection !== undefined && arenaKind === "to") {
         // Adjust other arena label the first time we hit a P move.
-        otherLabel = projectLabel(otherLabel, [...projection.pairPath.slice(otherArena.path.length), "right"]);
-        copyPath = [...projection.pairPath, "pright"];
+        const { bindingPath } = projection;
+        otherLabel = projectLabel(otherLabel, bindingPath.slice(otherArena.path.length));
+        const side = bindingPath.at(-1);
+        copyPath = side === "left" || side === "right"
+            ? [...bindingPath.slice(0, -1), side === "left" ? "pleft" : "pright"]
+            : bindingPath;
     }
     for (const child of arena.children!) {
         const matchResult = matchLabel(child.label, otherLabel); // Only variable constraints can be produced here;
@@ -1354,7 +1402,7 @@ export function allInterleavings(from: ArenaTree, to: ArenaTree): Sequence[] {
         qa: "question",
         path: []
     }
-    return allInterleavingsWorker([from, fakeTo], [], [first]);
+    return dedupeSequences(allInterleavingsWorker([from, fakeTo], [], [first]));
 }
 
 function allInterleavingsWorker(
@@ -1384,7 +1432,7 @@ function allInterleavingsWorker(
             const newNode: SequenceNode = {
                 label: child.label,
                 node: child,
-                back_edge: lastIdx,
+                back_edge: lastIdx === -1 ? undefined : lastIdx,
             };
 
             const newAcc = [...acc, newNode];
@@ -1457,17 +1505,23 @@ let nextStrategyVisualizationId = 1;
 
 export function visStrategy(typedTerm: TypedTerm) {
     const { sequences } = sequencesFromTerm(typedTerm);
-    return visSequences(sequences);
+    return visSequences(sequences, "Strategy sequences", "vertical");
 }
 
-export function visSequences(sequences: readonly Sequence[], ariaLabel = "Strategy sequences") {
+export function visSequences(
+    sequences: readonly Sequence[],
+    ariaLabel = "Strategy sequences",
+    orientation: "horizontal" | "vertical" = "horizontal",
+) {
+    const vertical = orientation === "vertical";
     const nodeRadius = 28;
-    const horizontalGap = 112;
-    const rowGap = 132;
+    const moveGap = 112;
+    const trackGap = 132;
     const margin = nodeRadius + 24;
     const maxSequenceLength = d3.max(sequences, sequence => sequence.length) ?? 0;
-    const width = Math.max(320, margin * 2 + Math.max(0, maxSequenceLength - 1) * horizontalGap);
-    const height = Math.max(160, margin * 2 + Math.max(0, sequences.length - 1) * rowGap);
+    const moveExtent = margin * 2 + Math.max(0, maxSequenceLength - 1) * moveGap;
+    const width = vertical ? Math.max(1, sequences.length) * trackGap : Math.max(320, moveExtent);
+    const height = Math.max(160, vertical ? moveExtent : margin * 2 + Math.max(0, sequences.length - 1) * trackGap);
     const playerColors: Record<ArenaTree["op"], string> = {
         proponent: "#0072b2",
         opponent: "#d55e00",
@@ -1478,8 +1532,24 @@ export function visSequences(sequences: readonly Sequence[], ariaLabel = "Strate
         .attr("height", height)
         .attr("role", "img")
         .attr("aria-label", ariaLabel)
-        .style("max-width", "100%")
+        .style("max-width", vertical ? "none" : "100%")
         .style("height", "auto");
+
+    if (vertical && sequences.length > 1) {
+        const dividerInset = margin - nodeRadius;
+        svg.append("g")
+            .attr("class", "strategy-track-dividers")
+            .selectAll("line")
+            .data(d3.range(1, sequences.length))
+            .join("line")
+            .attr("x1", track => track * trackGap)
+            .attr("x2", track => track * trackGap)
+            .attr("y1", dividerInset)
+            .attr("y2", height - dividerInset)
+                .attr("stroke", "#000")
+            .attr("stroke-width", 1)
+            .attr("shape-rendering", "crispEdges");
+    }
 
     const arrowMarkerId = `strategy-edge-arrow-${nextStrategyVisualizationId++}`;
     const defs = svg.append("defs");
@@ -1496,13 +1566,13 @@ export function visSequences(sequences: readonly Sequence[], ariaLabel = "Strate
         .attr("d", "M0,-4L10,0L0,4Z")
         .attr("fill", "#555");
 
-    const positionedSequences: PositionedSequenceNode[][] = sequences.map((sequence, row) => sequence.map((move, index) => ({
+    const positionedSequences: PositionedSequenceNode[][] = sequences.map((sequence, track) => sequence.map((move, index) => ({
         label: move.label,
         back_edge: move.back_edge,
         qa: move.node.qa,
         op: move.node.op,
-        x: margin + index * horizontalGap,
-        y: margin + row * rowGap,
+        x: vertical ? (track + 0.5) * trackGap : margin + index * moveGap,
+        y: margin + (vertical ? index * moveGap : track * trackGap),
     })));
     const backEdges = positionedSequences.flatMap(sequence =>
         sequence.flatMap(node => {
@@ -1517,11 +1587,15 @@ export function visSequences(sequences: readonly Sequence[], ariaLabel = "Strate
         .data(backEdges)
         .join("path")
         .attr("d", ({ source, target }) => {
-            const direction = source.x >= target.x ? -1 : 1;
-            const startX = source.x - direction * nodeRadius * 0.7;
-            const endX = target.x + direction * nodeRadius * 0.7;
-            const controlY = Math.min(source.y, target.y) - rowGap * 0.38;
-            return `M${startX},${source.y}C${startX},${controlY} ${endX},${controlY} ${endX},${target.y}`;
+            const sourcePosition = vertical ? source.y : source.x;
+            const targetPosition = vertical ? target.y : target.x;
+            const trackPosition = vertical ? source.x : source.y;
+            const direction = sourcePosition >= targetPosition ? -1 : 1;
+            const start = sourcePosition - direction * nodeRadius * 0.7;
+            const end = targetPosition + direction * nodeRadius * 0.7;
+            const control = trackPosition - trackGap * 0.38;
+            const point = (position: number, track: number) => vertical ? `${track},${position}` : `${position},${track}`;
+            return `M${point(start, trackPosition)}C${point(start, control)} ${point(end, control)} ${point(end, trackPosition)}`;
         })
         .attr("fill", "none")
         .attr("stroke", "#555")

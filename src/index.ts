@@ -1,4 +1,4 @@
-import { arenaFromType, arenaToStringAndTree, getArenaColor, indexArenaStringPaths, typeToStringParts, visArena } from "./arena.js";
+import { arenaFromType, arenaToStringAndTree, indexArenaStringPaths, renderSyntaxParts, typeToStringParts, visArena } from "./arena.js";
 import { parseType } from "./parser.js";
 
 const form = document.querySelector<HTMLFormElement>("#arena-form");
@@ -8,27 +8,6 @@ const errorMessage = document.getElementById("type-error");
 const container = document.getElementById("arena");
 if (!form || !typeInput || !typeHighlight || !errorMessage || !container) {
     throw new Error("Arena form elements not found");
-}
-
-function renderSyntaxParts(
-    parts: ReturnType<typeof arenaToStringAndTree>["arenaString"],
-    paths: ReturnType<typeof indexArenaStringPaths>,
-): DocumentFragment {
-    const fragment = document.createDocumentFragment();
-    for (const piece of parts) {
-        const id = piece.path === undefined ? undefined : paths.getId(piece.path);
-        if (id === undefined) {
-            fragment.append(piece.string);
-            continue;
-        }
-        const span = document.createElement("span");
-        span.className = "arena-highlight";
-        span.dataset.arenaPath = JSON.stringify(piece.path);
-        span.style.backgroundColor = getArenaColor(id);
-        span.textContent = piece.string;
-        fragment.append(span);
-    }
-    return fragment;
 }
 
 const renderArena = () => {

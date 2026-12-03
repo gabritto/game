@@ -1,0 +1,28 @@
+button {
+    appearance: none;
+    min-height: 40px;
+    padding: 8px 16px;
+    border: 2px outset #d6d6d6;
+    border-radius: 0;
+    background-color: #e6e6e6;
+    color: #222;
+    font: inherit;
+}
+
+button:enabled {
+    cursor: pointer;
+}
+
+button:enabled:active {
+    border-style: inset;
+    background-color: #d6d6d6;
+}
+
+button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+button:disabled {
+    opacity: 0.6;
+}

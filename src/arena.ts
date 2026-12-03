@@ -20,7 +20,7 @@ type ArenaStringParts = {
     string: string;
     path?: ArenaPath; // No path means operator or brackets
 };
-type ArenaString = readonly ArenaStringParts[];
+export type ArenaString = readonly ArenaStringParts[];
 
 type TypeStringParts = {
     string: string;
@@ -151,10 +151,10 @@ function typeToStringPartsWorker(typeNode: TypeNode, path: ArenaPath): TypeStrin
     switch (typeNode.kind) {
         case "UnitType":
         case "NatType": {
-            const isNat = typeNode.kind === "NatType";
-            if (sourceString === undefined) return [{ string: isNat ? "Nat" : "1", path }];
-            const token = isNat ? "nat" : "unit";
-            components = [[token, [{ string: token, path }]]];
+            const token = typeNode.kind === "NatType" ? "nat" : "unit";
+            const part = { string: token, path };
+            if (sourceString === undefined) return [part];
+            components = [[token, [part]]];
             break;
         }
         case "FunctionType":
@@ -168,7 +168,7 @@ function typeToStringPartsWorker(typeNode: TypeNode, path: ArenaPath): TypeStrin
                 return [
                     { string: "(" },
                     ...leftParts,
-                    { string: isFunction ? "\u21D2" : " \u2295 " },
+                    { string: isFunction ? " -> " : " x " },
                     ...rightParts,
                     { string: ")" },
                 ];
@@ -277,6 +277,24 @@ const backgroundPalette = d3.schemePastel2.filter(color =>
 
 export function getArenaColor(id: number): string {
     return backgroundPalette[(id - 1) % backgroundPalette.length];
+}
+
+export function renderSyntaxParts(parts: ArenaString, paths: ArenaPathIndex): DocumentFragment {
+    const fragment = document.createDocumentFragment();
+    for (const piece of parts) {
+        const id = piece.path === undefined ? undefined : paths.getId(piece.path);
+        if (id === undefined) {
+            fragment.append(piece.string);
+            continue;
+        }
+        const span = document.createElement("span");
+        span.className = "arena-highlight";
+        span.dataset.arenaPath = JSON.stringify(piece.path);
+        span.style.backgroundColor = getArenaColor(id);
+        span.textContent = piece.string;
+        fragment.append(span);
+    }
+    return fragment;
 }
 
 export function indexArenaStringPaths(arenaString: ArenaString): ArenaPathIndex {

@@ -1,0 +1,43 @@
+.syntax-field {
+    --input-padding: 8px;
+    --input-border-width: 2px;
+    position: relative;
+    display: flex;
+    flex: 1 1 240px;
+    min-width: 0;
+    background: Field;
+    font-size: 24px;
+}
+
+.syntax-field > input {
+    position: relative;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: var(--input-padding);
+    border-width: var(--input-border-width);
+    background: transparent;
+    font: inherit;
+}
+
+.syntax-highlight {
+    position: absolute;
+    inset: 0 calc(var(--input-padding) + var(--input-border-width));
+    align-content: center;
+    overflow: hidden;
+    color: transparent;
+    white-space: pre;
+    pointer-events: none;
+    user-select: none;
+}
+
+.arena-highlight {
+    padding: 0 2px;
+    border-radius: 3px;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+}
+
+.syntax-highlight .arena-highlight {
+    padding: 0;
+}

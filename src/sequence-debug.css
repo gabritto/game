@@ -47,12 +47,6 @@ input {
     font: inherit;
 }
 
-button {
-    min-height: 40px;
-    padding: 8px 16px;
-    font: inherit;
-}
-
 #term-error {
     color: #b42318;
     white-space: pre-wrap;
