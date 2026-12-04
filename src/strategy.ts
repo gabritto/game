@@ -1,11 +1,9 @@
 import type { TermNode, TypeNode, TypingJudgment, ContextNode, FunctionType, ProductType } from "./parser.ts";
 import * as d3 from "d3";
 import {
-    type ArenaTree, type Arena, type ArenaPath, type ArenaString, type Component, type Label,
-    arenaFromType, arenaToTree, unitLabel, arenaToStringAndTree, getLabelParts, typeToStringParts,
-    type LiteralValue,
+    type ArenaTree, type Arena, type ArenaPath, type ArenaString, type Label,
+    arenaFromType, arenaToTree, newVar, unitLabel, arenaToStringAndTree, getLabelParts, typeToStringParts,
     type VarIndex,
-    type PairLabel,
     type TypeString,
 } from "./arena.ts";
 import { assertNever } from "./utils.ts";
@@ -320,56 +318,47 @@ export function arenaTreesFromTerm(typedTerm: TypedTerm): { contextArenaTree: Ar
     return { contextArenaTree, resultArenaTree };
 }
 
+export type Strategy = {
+    contextArena: ArenaTree;
+    resultArena: ArenaTree;
+    // Given an odd-length legal play (ending in an O-move), returns Proponent's next move
+    // with back_edge indexed into oddPlay (or back_edge undefined for the initial result move),
+    // or undefined if the strategy has no response (diverges / is partial).
+    respond: (oddPlay: Sequence) => SequenceNode | undefined;
+};
+
 export function sequencesFromTerm(typedTerm: TypedTerm): SequencesResult {
+    return strategyToSequences(strategyFromTerm(typedTerm));
+}
+
+export function strategyFromTerm(typedTerm: TypedTerm): Strategy {
     const term = typedTerm.term;
     switch (term.kind) {
         case "NumberLiteral": {
             const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
-            return {
-                sequences:sequencesFromLiteral(term.value, contextArenaTree, resultArenaTree),
-                contextArena: contextArenaTree,
-                resultArena: resultArenaTree
-            };
+            return strategyFromLiteral(term.value, contextArenaTree, resultArenaTree);
         }
         case "UnitLiteral": {
             const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
-            return {
-                sequences: sequencesFromUnit(contextArenaTree, resultArenaTree),
-                contextArena: contextArenaTree,
-                resultArena: resultArenaTree
-            };
+            return strategyFromUnit(contextArenaTree, resultArenaTree);
         }
         case "Variable": {
             const { contextArenaTree, resultArenaTree } = arenaTreesFromTerm(typedTerm);
-            return {
-                sequences: sequencesFromVariable(term.name, typedTerm.context, contextArenaTree, resultArenaTree),
-                contextArena: contextArenaTree,
-                resultArena: resultArenaTree
-            };
+            return strategyFromVariable(term.name, typedTerm.context, contextArenaTree, resultArenaTree);
         }
         case "Lambda":
-            return sequencesFromLambda(typedTerm as lambdaTerm);
+            return strategyFromLambda(typedTerm as lambdaTerm);
         case "Application":
-            return sequencesFromApplication(typedTerm as applicationTerm);
+            return strategyFromApplication(typedTerm as applicationTerm);
+        case "Addition":
+            throw new Error("TODO");
+        default:
+            return assertNever(term);
     }
-    throw new Error("TODO");
 }
 
 export type applicationTerm = TypedTerm & { term: { kind: "Application" } };
-
-function sequencesFromApplication(typedTerm: applicationTerm): SequencesResult {
-    const [lambdaTerm, argTerm] = recurseApplication(typedTerm);
-    const lambdaResult = sequencesFromTerm(lambdaTerm);
-    const argResult = sequencesFromTerm(argTerm);
-    const pairedResult = pairSequences(lambdaResult, argResult);
-    const evalResult = evalSequencesFromTypes(argTerm.type, typedTerm.type);
-    const composedSeqs = composeSequences(pairedResult.sequences, evalResult.sequences);
-    return {
-        sequences: composedSeqs,
-        contextArena: pairedResult.contextArena,
-        resultArena: evalResult.resultArena,
-    };
-}
+export type lambdaTerm = TypedTerm & { term: { kind: "Lambda" } };
 
 export function mapSameArenas(arena1: ArenaTree, arena2: ArenaTree): Map<ArenaTree, ArenaTree> {
     const mapping = new Map<ArenaTree, ArenaTree>();
@@ -396,7 +385,7 @@ export function recurseApplication(typedApplicationTerm: applicationTerm): [Type
         contextType: typedApplicationTerm.contextType,
         term: lambdaTerm,
         type: lambdaType,
-    }
+    };
     const argTypedTerm = {
         context,
         contextType: typedApplicationTerm.contextType,
@@ -406,31 +395,13 @@ export function recurseApplication(typedApplicationTerm: applicationTerm): [Type
     return [lambdaTypedTerm, argTypedTerm];
 }
 
-// Project sequence onto a subsequence by selecting only the moves in the right component, as described by the prefix.
-// `pickFirst` indicates whether to always include the first move, regardless of its path.
-export function projectSequence(seq: Sequence, prefix: ArenaPath, pickFirst?: boolean): Sequence {
-    const result = [];
-    let skippedCount = 0;
-    const skipped = [];
-    const included = [];
-    for (let i = 0; i < seq.length; i++) {
-        const move = seq[i];
-        skipped.push(skippedCount);
-        if (startsWith(move.node.path, prefix) || (pickFirst && i === 0)) {
-            let back_edge;
-            if (move.back_edge !== undefined && included[move.back_edge]) {
-                back_edge = move.back_edge - skipped[move.back_edge];
-            }
-            const path = pickFirst && i === 0 ? [] : move.node.path.slice(prefix.length);
-            const newMove = { ...move, node: { ...move.node, path }, back_edge };
-            result.push(newMove);
-            included.push(true);
-        } else {
-            skippedCount++;
-            included.push(false);
-        }
-    }
-    return result;
+// [[ .. |- \x: T. t : T -> T1 ]] --> [[ .. x: T |- t : T1 ]]
+export function recurseLambdaTerm(typedLambdaTerm: lambdaTerm): TypedTerm {
+    const newTerm = typedLambdaTerm.term.body;
+    const newType = (typedLambdaTerm.type as FunctionType).result;
+    const newContext: Context = [...typedLambdaTerm.context, [typedLambdaTerm.term.parameter, typedLambdaTerm.term.parameterType]];
+    const newContextType = contextToType(newContext);
+    return { context: newContext, contextType: newContextType, term: newTerm, type: newType };
 }
 
 // === Legality ===
@@ -555,500 +526,134 @@ export function tryAppendLegalMove(state: LegalityState, move: SequenceNode): Le
     };
 }
 
-// C -> A, C -> B ---> C -> A x B
-export function pairSequences(firstResult: SequencesResult, secondResult: SequencesResult): SequencesResult {
-    // 1. Remap context of argResult onto lambda result context arena;
-    const ctxMap = mapSameArenas(secondResult.contextArena, firstResult.contextArena);
-    // 2. Pair the two result arenas;
-    const firstArena = firstResult.resultArena;
-    const secondArena = secondResult.resultArena;
-    const firstChildren = firstArena.children ?? [];
-    const secondChildren = secondArena.children ?? [];
-    firstChildren.forEach(child => {
-        updatePath(child, path => {
-            const [_result, ...rest] = path;
-            return ["result", "left", ...rest];
-        });
-    });
-    secondChildren.forEach(child => {
-        updatePath(child, path => {
-            const [_result, ...rest] = path;
-            return ["result", "right", ...rest];
-        });
-    });
-    const pairedArena: ArenaTree = {
-        label: { kind: "pair", left: firstArena.label, right: secondArena.label },
-        children: [...firstChildren, ...secondChildren],
-        path: ["result"],
-        qa: "answer",
-        op: "proponent",
-        aggregate: firstArena.aggregate || secondArena.aggregate ? true : undefined,
-    }
-
-    // 3. Pair sequences;
-    const { sequences, add } = collectUniqueSequences();
-
-    for (const seq1 of firstResult.sequences) {
-        if (seq1.length === 0 || !seq1.some(move => move.node.path[0] === "result")) {
-            add(seq1);
-            continue;
-        }
-        for (const seq2 of secondResult.sequences) {
-            // Apply 1.
-            const newSeq2 = seq2.map(seqNode => {
-                if (seqNode.node.path[0] === "param") {
-                    return { ...seqNode, node: ctxMap.get(seqNode.node)! };
-                }
-                return seqNode;
-            });
-            pairSequence(seq1, newSeq2, pairedArena).forEach(add);
-        }
-    }
-
+// [[ .. |- n : nat ]]
+function strategyFromLiteral(value: number, contextArena: ArenaTree, resultArena: ArenaTree): Strategy {
     return {
-        sequences,
-        contextArena: firstResult.contextArena,
-        resultArena: pairedArena,
-    };
-}
-
-// We return the empty array if the two sequences cannot be paired;
-// two sequences can be paired if their initial context moves match.
-//  C -> A, C -> B ---> C -> A x B
-export function pairSequence(seq1: Sequence, seq2: Sequence, pairedArena: ArenaTree): Sequence[] {
-    if (seq1.length === 0 || seq2.length === 0) {
-        return [];
-    }
-
-    // Only initial context move needs to match;
-    const contextInitResult = matchLabel(seq1[0].label, seq2[0].label);
-    if (!contextInitResult.ok) {
-        return [];
-    }
-    const solution = solveConstraints(contextInitResult.constraints);
-    if (!solution) {
-        return [];
-    }
-
-    const newSeq: Sequence = [seq1[0]];
-    const map1 = new Map<number, number>([[0, 0]]);
-    const map2 = new Map<number, number>([[0, 0]]);
-    const first1Idx = seq1.findIndex(move => move.node.path[0] === "result");
-    const first2Idx = seq2.findIndex(move => move.node.path[0] === "result");
-    const first1 = first1Idx >= 0 ? seq1[first1Idx] : undefined;
-    const first2 = first2Idx >= 0 ? seq2[first2Idx] : undefined;
-
-    let seq1OnlyCount = 0;
-    for (let i = 1; i < seq1.length; i++) {
-        const move1 = seq1[i];
-        if (move1 === first1) {
-            break;
-        }
-        map1.set(i, newSeq.length);
-        newSeq.push(move1);
-        seq1OnlyCount++;
-    }
-
-    if (!first1) { // Partial!
-        return initLegalityState(newSeq) ? [substSequenceWorker(newSeq, solution)] : [];
-    }
-
-    for (let i = 1; i < seq2.length; i++) {
-        const move2 = seq2[i];
-        if (move2 === first2) {
-            break;
-        }
-        let newMove = move2;
-        if (move2.back_edge !== undefined && move2.back_edge > 0) {
-            newMove = { ...move2, back_edge: move2.back_edge + seq1OnlyCount };
-        }
-        map2.set(i, newSeq.length);
-        newSeq.push(newMove);
-    }
-
-    if (!first2) { // Partial!
-        if (first1Idx !== seq1.length - 1) {
-            return [];
-        }
-        return initLegalityState(newSeq) ? [substSequenceWorker(newSeq, solution)] : [];
-    }
-
-    map1.set(first1Idx, newSeq.length);
-    map2.set(first2Idx, newSeq.length);
-    newSeq.push({
-        label: { kind: "pair", left: first1.label, right: first2.label },
-        node: pairedArena,
-        copyPath: pairCopyPaths(first1.copyPath, first2.copyPath),
-    });
-
-    const prefixState = initLegalityState(newSeq);
-    if (!prefixState) {
-        return [];
-    }
-
-    // Interleave the rest, respecting the switching condition for tensors:
-    // switching between components of product occurs on O moves
-    const chunks1: [number, number][] = [];
-    let lastStart = first1Idx + 1;
-    for (let i = first1Idx + 2; i < seq1.length; i++) {
-        if (seq1[i].node.op === "opponent" && seq1[i].node.path[0] === "result") {
-            chunks1.push([lastStart, i]);
-            lastStart = i;
-        }
-    }
-    if (lastStart < seq1.length) chunks1.push([lastStart, seq1.length]);
-
-    const chunks2: [number, number][] = [];
-    lastStart = first2Idx + 1;
-    for (let i = first2Idx + 2; i < seq2.length; i++) {
-        if (seq2[i].node.op === "opponent" && seq2[i].node.path[0] === "result") {
-            chunks2.push([lastStart, i]);
-            lastStart = i;
-        }
-    }
-    if (lastStart < seq2.length) chunks2.push([lastStart, seq2.length]);
-
-    const isCompleteEnd = (seq: Sequence) => {
-        const last = seq[seq.length - 1];
-        return last.node.op === "proponent" && last.node.path[0] === "result";
-    };
-    const tail1 = chunks1.length > 0 && !isCompleteEnd(seq1) ? chunks1.pop() : undefined;
-    const tail2 = chunks2.length > 0 && !isCompleteEnd(seq2) ? chunks2.pop() : undefined;
-    if (tail1 && tail2) {
-        return [];
-    }
-
-    const tryAppendChunk = (
-        state: LegalityState,
-        seq: Sequence,
-        indexMap: ReadonlyMap<number, number>,
-        [start, end]: [number, number],
-    ) => {
-        let nextState = state;
-        const nextMap = new Map(indexMap);
-        for (let i = start; i < end; i++) {
-            const move = seq[i];
-            let newMove = move;
-            if (move.back_edge !== undefined) {
-                const newBackEdge = nextMap.get(move.back_edge);
-                if (newBackEdge === undefined) {
-                    return undefined;
-                }
-                newMove = { ...move, back_edge: newBackEdge };
-            }
-            const appended = tryAppendLegalMove(nextState, newMove);
-            if (!appended) {
-                return undefined;
-            }
-            nextMap.set(i, nextState.sequence.length);
-            nextState = appended;
-        }
-        return { state: nextState, indexMap: nextMap };
-    };
-
-    const { sequences: result, add } = collectUniqueSequences();
-
-    // Interleave all possible chunks that end right before an O-move in the tensor component,
-    // and filter out interleavings that are invalid, i.e. break well-bracketing or visibility constraints.
-    const interleaveDfs = (
-        firstCount: number,
-        secondCount: number,
-        state: LegalityState,
-        curMap1: ReadonlyMap<number, number>,
-        curMap2: ReadonlyMap<number, number>,
-    ) => {
-        if (firstCount === chunks1.length && secondCount === chunks2.length) {
-            let finalState: LegalityState | undefined = state;
-            if (tail1) {
-                finalState = tryAppendChunk(state, seq1, curMap1, tail1)?.state;
-            } else if (tail2) {
-                finalState = tryAppendChunk(state, seq2, curMap2, tail2)?.state;
-            }
-            if (finalState) {
-                add(substSequenceWorker(finalState.sequence, solution));
-            }
-            return;
-        }
-
-        if (firstCount < chunks1.length) {
-            const next1 = tryAppendChunk(state, seq1, curMap1, chunks1[firstCount]);
-            if (next1) {
-                interleaveDfs(firstCount + 1, secondCount, next1.state, next1.indexMap, curMap2);
-            }
-        }
-
-        if (secondCount < chunks2.length) {
-            const next2 = tryAppendChunk(state, seq2, curMap2, chunks2[secondCount]);
-            if (next2) {
-                interleaveDfs(firstCount, secondCount + 1, next2.state, curMap1, next2.indexMap);
-            }
-        }
-    };
-
-    interleaveDfs(0, 0, prefixState, map1, map2);
-    return result;
-}
-
-export function evalSequencesFromTypes(argumentType: Type, resultType: Type): SequencesResult {
-    const contextType: Type = {
-        kind: "ProductType",
-        left: { kind: "FunctionType", parameter: argumentType, result: resultType },
-        right: argumentType,
-    };
-    const contextArena = typeToArenaTree(contextType, "param");
-    const resultArena = typeToArenaTree(resultType, "result");
-    return {
-        sequences: evalSequences(contextArena, resultArena),
         contextArena,
         resultArena,
+        respond(oddPlay) {
+            if (oddPlay.length !== 1) {
+                throw new Error(`Unexpected play of length ${oddPlay.length} for literal strategy.`);
+            }
+            return { label: { kind: "literal", value }, node: resultArena };
+        },
     };
 }
 
-// Context arena: (A => B) x A
-// Result arena: B
-function evalSequences(contextArena: ArenaTree, resultArena: ArenaTree): Sequence[] {
-    const paramNode = contextArena.children?.find(
-        child => child.path.length === 3 && startsWith(child.path, ["param", "left", "param"]),
-    );
-    if (!paramNode || contextArena.label.kind !== "pair") {
-        throw new Error("Expected eval context arena of the form (A => B) x A.");
-    }
+// [[ .. |- () : unit ]]
+function strategyFromUnit(contextArena: ArenaTree, resultArena: ArenaTree): Strategy {
+    return {
+        contextArena,
+        resultArena,
+        respond(oddPlay) {
+            if (oddPlay.length !== 1) {
+                throw new Error(`Unexpected play of length ${oddPlay.length} for unit strategy.`);
+            }
+            return { label: unitLabel, node: resultArena };
+        },
+    };
+}
 
-    const initialMatch = matchLabel(paramNode.label, contextArena.label.right);
-    if (!initialMatch.ok) {
-        throw new Error("Eval argument and parameter labels do not match.");
+// [[ .. x: t .. |- x : t ]]
+function strategyFromVariable(
+    name: string,
+    context: Context,
+    contextArena: ArenaTree,
+    resultArena: ArenaTree,
+): Strategy {
+    const index = context.findLastIndex(([key]) => key === name);
+    if (index === -1) {
+        throw new Error(`Variable "${name}" not found in context.`);
     }
+    const bindingPath = contextBindingPath(context.length, index);
+    return copycatStrategy(contextArena, resultArena, bindingPath);
+}
 
-    const initState = initLegalityState([
-        { label: contextArena.label, node: contextArena },
-        { label: paramNode.label, node: paramNode, back_edge: 0 },
-    ]);
-    if (!initState) {
-        throw new Error("Invalid initial eval sequence.");
-    }
+function copycatStrategy(
+    contextArena: ArenaTree,
+    resultArena: ArenaTree,
+    bindingPath: ArenaPath = ["param"],
+): Strategy {
+    const side = bindingPath.at(-1);
+    const initialCopyPath: CopyArenaPath = side === "left" || side === "right"
+        ? [...bindingPath.slice(0, -1), side === "left" ? "pleft" : "pright"]
+        : bindingPath;
 
     const copycatNodes = new Map<ArenaTree, ArenaTree>();
-    mapCopycatNodes(contextArena, ["param", "left", "param"], contextArena, ["param", "right"], copycatNodes, false);
-    mapCopycatNodes(contextArena, ["param", "left", "result"], resultArena, ["result"], copycatNodes, true);
+    mapCopycatNodes(contextArena, bindingPath, resultArena, ["result"], copycatNodes, false);
 
-    const copycatMoveIndices = new Map<number, number>([[0, 1], [1, 0]]);
-    const visited = new Set<ArenaTree>([contextArena, paramNode]);
-    return dedupeSequences(copycatWorker(initState, copycatNodes, copycatMoveIndices, visited, initialMatch.constraints, resultArena, false));
-}
-
-// A -> B ; B -> C
-function composeSequences(seqs1: Sequence[], seqs2: Sequence[]): Sequence[] {
-    const { sequences: composed, add } = collectUniqueSequences();
-    for (const seq1 of seqs1) {
-        const B0 = projectSequence(seq1, ["result"]);
-        if (B0.length === 0) {
-            add(seq1);
-            continue;
-        }
-        for (const seq2 of seqs2) {
-            const B1 = projectSequence(seq2, ["param"]);
-            const BResult = subsequencesMatch(B0, B1);
-            if (!BResult.ok) {
-                continue;
+    return {
+        contextArena,
+        resultArena,
+        respond(oddPlay) {
+            if (oddPlay.length === 1) {
+                return {
+                    label: projectLabel(oddPlay[0].label, bindingPath.slice(1)),
+                    node: resultArena,
+                    copyPath: initialCopyPath,
+                };
             }
-
-            const result: Sequence = [];
-            const firstIndices = new Map<number, number>();
-            const secondIndices = new Map<number, number>();
-            const appendMove = (move: SequenceNode, index: number, indices: Map<number, number>) => {
-                const back_edge = move.back_edge === undefined ? undefined : indices.get(move.back_edge);
-                indices.set(index, result.length);
-                result.push({ ...move, back_edge });
+            const lastMove = oddPlay[oddPlay.length - 1];
+            const copycatNode = copycatNodes.get(lastMove.node);
+            if (!copycatNode) {
+                throw new Error(`No copycat counterpart for move at ${lastMove.node.path.join(".")}.`);
+            }
+            if (lastMove.back_edge === undefined) {
+                throw new Error(`Expected non-initial opponent move at ${lastMove.node.path.join(".")} to have a back_edge.`);
+            }
+            return {
+                label: lastMove.label,
+                node: copycatNode,
+                back_edge: lastMove.back_edge - 1,
+                copyPath: lastMove.node.path,
             };
-            let i = 0;
-            let j = 0;
-            while (i < seq1.length || j < seq2.length) {
-                if (i < seq1.length && seq1[i].node.path[0] === "param") { // A
-                    appendMove(seq1[i], i, firstIndices);
-                    i++;
-                    continue;
-                }
-                if (j < seq2.length && seq2[j].node.path[0] === "result") { // C
-                    appendMove(seq2[j], j, secondIndices);
-                    j++;
-                    continue;
-                }
-                // Both at B
-                i++;
-                j++;
-            }
-
-            const substituted = substSequence(result, BResult.constraints);
-            if (substituted) {
-                add(substituted);
-            }
-        }
-    }
-    return composed;
+        },
+    };
 }
 
-export function pairCopyPaths(copyPath1: CopyPath | undefined, copyPath2: CopyPath | undefined): CopyPath | undefined {
-    if (copyPath1 === undefined) {
-        return copyPath2 === undefined ? undefined : { right: copyPath2 };
-    }
-    return copyPath2 === undefined ? { left: copyPath1 } : { left: copyPath1, right: copyPath2 };
-}
-
-export type Constraint = { kind: "value", k: [VarIndex, LiteralValue] } |
-    { kind: "var", k: [VarIndex, VarIndex] };
-
-export function valueConstraint(varIndex: VarIndex, literalValue: LiteralValue): Constraint {
-    return { kind: "value", k: [varIndex, literalValue] };
-}
-
-export function varConstraint(varIndex1: VarIndex, varIndex2: VarIndex): Constraint {
-    return { kind: "var", k: [varIndex1, varIndex2] };
-}
-
-export type Substitution = Map<VarIndex, Extract<Label, { kind: "natVar" | "literal" }>>;
-
-export function solveConstraints(constraints: readonly Constraint[]): Substitution | undefined {
-    const parents = new Map<VarIndex, VarIndex>();
-
-    function findRepresentative(index: VarIndex): VarIndex {
-        const firstParent = parents.get(index);
-        if (firstParent === undefined) {
-            parents.set(index, index);
-            return index;
-        }
-        let parent: VarIndex = firstParent;
-        while (parent !== index) {
-            const grandparent = parents.get(parent)!;
-            parents.set(index, grandparent);
-            index = parent;
-            parent = grandparent;
-        }
-        return index;
-    }
-
-    for (const constraint of constraints) {
-        const left = findRepresentative(constraint.k[0]);
-        if (constraint.kind === "var") {
-            const right = findRepresentative(constraint.k[1]);
-            parents.set(right, left);
-        }
-    }
-
-    const literals = new Map<VarIndex, LiteralValue>();
-    for (const constraint of constraints) {
-        if (constraint.kind !== "value") continue;
-        const [index, value] = constraint.k;
-        const representative = findRepresentative(index);
-        const previous = literals.get(representative);
-        if (previous !== undefined && previous !== value) return undefined;
-        literals.set(representative, value);
-    }
-
-    const substitution: Substitution = new Map();
-    for (const index of parents.keys()) {
-        const representative = findRepresentative(index);
-        const value = literals.get(representative);
-        substitution.set(index, value === undefined
-            ? { kind: "natVar", index: representative }
-            : { kind: "literal", value });
-    }
-    return substitution;
-}
-
-export type MatchResult = { ok: true, constraints: Constraint[] } |  { ok: false }
-
-export function matchLabel(first: Label, second: Label): MatchResult {
-    switch (first.kind) {
-        case "unit":
-            if (second.kind === "unit") {
-                return { ok: true, constraints: [] };
-            }
-            return { ok: false };
-        case "natVar":
-            if (second.kind === "natVar") {
-                return { ok: true, constraints: [varConstraint(first.index, second.index)] };
-            }
-            if (second.kind == "literal") {
-                return { ok: true, constraints: [valueConstraint(first.index, second.value)] };
-            }
-            return { ok: false };
-        case "literal":
-            if (second.kind === "natVar") {
-                return { ok: true, constraints: [valueConstraint(second.index, first.value)] };
-            }
-            if (second.kind == "literal" && first.value === second.value) {
-                return { ok: true, constraints: [] };
-            }
-            return { ok: false };
-        case "pair":
-            if (second.kind !== "pair") {
-                return { ok: false };
-            }
-            const firstResult = matchLabel(first.left, second.left);
-            if (!firstResult.ok) {
-                return firstResult;
-            }
-            const secondResult = matchLabel(first.right, second.right);
-            if (!secondResult.ok) {
-                return secondResult;
-            }
-            return { ok: true, constraints: [...firstResult.constraints, ...secondResult.constraints] };
-        default:
-            return assertNever(first);
-    }
-}
-
-function matchCopyPath(copyPath1: CopyPath | undefined, copyPath2: CopyPath | undefined): boolean {
-    if (copyPath1 === undefined || copyPath2 === undefined) {
-        return copyPath1 === copyPath2;
-    }
-    if ("left" in copyPath1 || "left" in copyPath2) {
-        return "left" in copyPath1 && "left" in copyPath2 &&
-            matchCopyPath(copyPath1.left, copyPath2.left) &&
-            matchCopyPath(
-                "right" in copyPath1 ? copyPath1.right : undefined,
-                "right" in copyPath2 ? copyPath2.right : undefined,
-            );
-    }
-    if ("right" in copyPath1 || "right" in copyPath2) {
-        return "right" in copyPath1 && "right" in copyPath2 && matchCopyPath(copyPath1.right, copyPath2.right);
-    }
-    return copyPath1.length === copyPath2.length &&
-        copyPath1.every((component, index) => component === copyPath2[index]);
-}
-
-export type lambdaTerm = TypedTerm & { term: { kind: "Lambda" } };
-
-// [[ .. |- \x: T. t]]
-function sequencesFromLambda(typedLambdaTerm: lambdaTerm): SequencesResult {
+// [[ .. |- \x: T. t : T -> T1 ]]
+function strategyFromLambda(typedLambdaTerm: lambdaTerm): Strategy {
     const recursiveTerm = recurseLambdaTerm(typedLambdaTerm);
-    const recursiveResult = sequencesFromTerm(recursiveTerm);
-    return currySequences(recursiveResult, typedLambdaTerm.context.length > 0);
+    const bodyStrategy = strategyFromTerm(recursiveTerm);
+    return curryStrategy(bodyStrategy, typedLambdaTerm.context.length > 0);
 }
 
-// [[ .. |- \x: T. t : T -> T1]] --> [[ .. x: T |- t : T1]]
-export function recurseLambdaTerm(typedLambdaTerm: lambdaTerm): TypedTerm {
-    const newTerm = typedLambdaTerm.term.body;
-    const newType = (typedLambdaTerm.type as FunctionType).result;
-    const newContext: Context = [...typedLambdaTerm.context, [typedLambdaTerm.term.parameter, typedLambdaTerm.term.parameterType]];
-    const newContextType = contextToType(newContext);
-    return { context: newContext, contextType: newContextType, term: newTerm, type: newType };
+// [[ .. |- f a : T2 ]] = <[[ .. |- f ]], [[ .. |- a ]]> ; eval
+function strategyFromApplication(typedApplicationTerm: applicationTerm): Strategy {
+    const [calleeTerm, argTerm] = recurseApplication(typedApplicationTerm);
+    const calleeStrategy = strategyFromTerm(calleeTerm);
+    const argStrategy = strategyFromTerm(argTerm);
+    const pairedStrategy = pairStrategy(calleeStrategy, argStrategy);
+    const evalStrat = evalStrategyFromTypes(argTerm.type, typedApplicationTerm.type);
+    return composeStrategy(pairedStrategy, evalStrat);
 }
 
-function currySequences(recursiveResult: SequencesResult, hasOuterContext: boolean): SequencesResult {
-    const { sequences, contextArena, resultArena } = recursiveResult;
-    return currySequencesWorker(sequences, contextArena, resultArena, hasOuterContext);
+function cloneArenaTree(
+    tree: ArenaTree,
+    remapPath: (path: ArenaPath) => ArenaPath,
+    toOriginal: Map<ArenaTree, ArenaTree>,
+    fromOriginal: Map<ArenaTree, ArenaTree>,
+): ArenaTree {
+    const cloned: ArenaTree = {
+        ...tree,
+        path: remapPath(tree.path),
+        ...(tree.children === undefined
+            ? {}
+            : { children: tree.children.map(child => cloneArenaTree(child, remapPath, toOriginal, fromOriginal)) }),
+    };
+    toOriginal.set(cloned, tree);
+    fromOriginal.set(tree, cloned);
+    return cloned;
 }
 
-// NOTE: updates paths *in place*
-export function updatePath(arenaTree: ArenaTree, updater: (path: ArenaPath) => ArenaPath): void {
-    const newPath = updater(arenaTree.path);
-    arenaTree.path = newPath;
-    arenaTree.children?.forEach(child => updatePath(child, updater));
-}
-
-// [[ .. |- \x: T. t : T -> T1]] --> [[ .. x: T |- t : T1]]
-function currySequencesWorker(seqs: Sequence[], contextArenaTree: ArenaTree, resultArenaTree: ArenaTree, hasOuterContext: boolean): SequencesResult {
+// Currying: lifts `bodyStrategy` on A x B -> C (or B -> C when `!hasOuterContext`)
+// to a curried strategy on A -> (B => C) (or 1 -> (B => C)), where:
+//   A = outer context, B = lambda parameter, C = body result.
+function curryStrategy(bodyStrategy: Strategy, hasOuterContext: boolean): Strategy {
+    // Translates arena paths from body arena (A x B -> C) to curried arena (A -> (B => C)):
+    //   param.left...  (A) -> param...
+    //   param.right... (B) -> result.param...  (or param... -> result.param... when closed)
+    //   result...      (C) -> result.result...
     const remapArenaPath = (path: ArenaPath): ArenaPath => {
         const [root, side, ...rest] = path;
         if (root === "param") {
@@ -1084,49 +689,64 @@ function currySequencesWorker(seqs: Sequence[], contextArenaTree: ArenaTree, res
             return remapArenaPath(arenaPath);
         }
         if (hasOuterContext && arenaPath.length === 1 && arenaPath[0] === "param") {
-            return remapArenaPath(["param", selector === "pleft" ? "left" : "right"]); // TODO?: would be cleaner to also consider this case in remapArenaPath?
+            return remapArenaPath(["param", selector === "pleft" ? "left" : "right"]);
         }
         return [...remapArenaPath(arenaPath), selector];
     };
 
+    // Splits body context label (A x B, or just B when closed) into [A label, B label].
     const splitContextLabel = (label: Label): [Label, Label] => {
         if (!hasOuterContext) return [unitLabel, label];
         if (label.kind !== "pair") throw new Error("Expected a paired context label when currying");
         return [label.left, label.right];
     };
-    const [contextLabel, parameterLabel] = splitContextLabel(contextArenaTree.label);
-    const parameterChildren = hasOuterContext
-        ? contextArenaTree.children?.filter(child => startsWith(child.path, ["param", "right"]))
-        : contextArenaTree.children;
-    const newCtxChildren = hasOuterContext
-        ? contextArenaTree.children?.filter(child => !startsWith(child.path, ["param", "right"]))
+
+    // Bidirectional maps between cloned nodes in the curried arena A -> (B => C)
+    // and their originals in the body arena A x B -> C (so `bodyStrategy` keeps its own nodes).
+    const toBodyNode = new Map<ArenaTree, ArenaTree>();
+    const fromBodyNode = new Map<ArenaTree, ArenaTree>();
+
+    // Split body's context children (A x B) into A children (under `param`) and B children (under `result.param`).
+    const [contextLabel, parameterLabel] = splitContextLabel(bodyStrategy.contextArena.label);
+    const rawParamChildren = hasOuterContext
+        ? bodyStrategy.contextArena.children?.filter(child => startsWith(child.path, ["param", "right"]))
+        : bodyStrategy.contextArena.children;
+    const rawCtxChildren = hasOuterContext
+        ? bodyStrategy.contextArena.children?.filter(child => !startsWith(child.path, ["param", "right"]))
         : undefined;
-    newCtxChildren?.forEach(child => updatePath(child, remapArenaPath));
 
-    const newContextArenaTree: ArenaTree = hasOuterContext ? {
-        ...contextArenaTree,
-        label: contextLabel,
-        children: newCtxChildren,
-        aggregate: hasAnyNat(contextLabel) ? true : undefined,
-    } : typeToArenaTree({ kind: "UnitType" }, "param");
+    const newCtxChildren = rawCtxChildren?.map(child =>
+        cloneArenaTree(child, remapArenaPath, toBodyNode, fromBodyNode),
+    );
+    const newParamChildren = rawParamChildren?.map(child =>
+        cloneArenaTree(child, remapArenaPath, toBodyNode, fromBodyNode),
+    ) ?? [];
+    const newBodyResultArena = cloneArenaTree(bodyStrategy.resultArena, remapArenaPath, toBodyNode, fromBodyNode);
 
-    const oldResultArenaTree = resultArenaTree;
-    updatePath(oldResultArenaTree, remapArenaPath);
-    parameterChildren?.forEach(child => updatePath(child, remapArenaPath));
+    // Curried context arena A (or 1 when closed).
+    const newContextArena: ArenaTree = hasOuterContext
+        ? {
+            ...bodyStrategy.contextArena,
+            label: contextLabel,
+            children: newCtxChildren,
+            aggregate: hasAnyNat(contextLabel) ? true : undefined,
+        }
+        : typeToArenaTree({ kind: "UnitType" }, "param");
 
+    // Initial move of B inside B => C (`result.param`); Opponent plays this to invoke the lambda,
+    // enabling both B's sub-moves and C's initial answer (`newBodyResultArena`).
     const rootParam: ArenaTree = {
         label: parameterLabel,
-        children: [...(parameterChildren ?? []), oldResultArenaTree],
-
+        children: [...newParamChildren, newBodyResultArena],
         path: ["result", "param"],
-
         op: "opponent",
         qa: "question",
-
         leaning: "right",
         aggregate: hasAnyNat(parameterLabel) ? true : undefined,
-    }
-    const newResultArenaTree: ArenaTree = {
+    };
+
+    // Curried result arena B => C: initial closure value `*` at `result`, with `rootParam` (B) as its child.
+    const newResultArena: ArenaTree = {
         label: unitLabel,
         qa: "answer",
         op: "proponent",
@@ -1135,68 +755,944 @@ function currySequencesWorker(seqs: Sequence[], contextArenaTree: ArenaTree, res
         children: [rootParam],
     };
 
-    const newSeqs = seqs.flatMap(seq => {
-        const [initialContext, initialParameter] = splitContextLabel(seq[0].label);
-        const newFirst: SequenceNode = {
-            label: initialContext,
-            node: newContextArenaTree,
-            // Cannot have copy ids here
-        };
-
-        if (seq.length === 1) {
-            return [[newFirst]];
-        }
-
-        const newSecond: SequenceNode = {
-            label: unitLabel,
-            node: newResultArenaTree,
-        };
-
-        const newThird: SequenceNode = {
-            label: initialParameter,
-            node: rootParam,
-            back_edge: 1, // newSecond
-        };
-
-        const prefix = [newFirst, newSecond, newThird];
-        const parameterIndex = prefix.length - 1;
-        const newSeq = seq.slice(1).map(move => {
-            const { back_edge: oldPointer, copyPath } = move;
-            let back_edge = parameterIndex;
-            if (oldPointer === 0 && move.node.path[0] === "param") {
-                back_edge = 0;
-            } else if (oldPointer !== undefined && oldPointer !== 0) {
-                back_edge = oldPointer + parameterIndex;
-            }
-            return {
-                ...move,
-                back_edge,
-                ...(copyPath === undefined ? {} : { copyPath: remapCopyPath(copyPath) }),
-            };
-        });
-        return [[newFirst, newSecond], [...prefix, ...newSeq]];
-    });
-
+    // Curried strategy on A -> (B => C).
+    // Each `respond(oddPlay)` isolates one B => C call from `oddPlay`, translates it to
+    // `bodyOddPlay` in A x B -> C, queries `bodyStrategy`, and translates the reply back to A -> (B => C).
     return {
-        sequences: dedupeSequences(newSeqs),
-        contextArena: newContextArenaTree,
-        resultArena: newResultArenaTree,
+        contextArena: newContextArena,
+        resultArena: newResultArena,
+        respond(oddPlay) {
+            // Only A's initial move has arrived (no B call yet): reply in A -> (B => C) with
+            // the closure value `*` at `result` (there is no A x B move for `bodyStrategy` yet).
+            if (oddPlay.length === 1) {
+                return { label: unitLabel, node: newResultArena };
+            }
+
+            // 1) Isolate call threads in A -> (B => C).
+            // Opponent can invoke B => C multiple times (even re-entrantly), all sharing A at index 0.
+            // `threadOf[i]` tracks which `rootParam` (initial B move) started the B => C call owning `oddPlay[i]`.
+            const threadOf: (number | undefined)[] = new Array(oddPlay.length);
+            for (let i = 2; i < oddPlay.length; i++) {
+                const move = oddPlay[i];
+                if (move.node === rootParam) {
+                    // New call in B => C starts its own thread.
+                    threadOf[i] = i;
+                } else if (move.node.op === "opponent") {
+                    if (move.back_edge === undefined) {
+                        throw new Error(`Invalid curried play: opponent move at index ${i} (${move.node.path.join(".")}) has no back_edge.`);
+                    }
+                    const parentThread = threadOf[move.back_edge];
+                    if (parentThread === undefined) {
+                        throw new Error(`Invalid curried play: opponent move at index ${i} justifies index ${move.back_edge}, which belongs to no call thread.`);
+                    }
+                    threadOf[i] = parentThread;
+                } else {
+                    // A P-move into outer context A justifies index 0 (shared by all calls),
+                    // so inherit the thread from the immediately preceding O-move instead of `back_edge`.
+                    const prevThread = threadOf[i - 1];
+                    if (prevThread === undefined) {
+                        throw new Error(`Invalid curried play: proponent move at index ${i} has no preceding call thread.`);
+                    }
+                    threadOf[i] = prevThread;
+                }
+            }
+
+            // Only the B => C call containing the latest O-move should respond.
+            const activeThread = threadOf[oddPlay.length - 1];
+            if (activeThread === undefined) {
+                throw new Error(`Invalid curried play: latest move at index ${oddPlay.length - 1} belongs to no call thread.`);
+            }
+
+            // 2) Build index translation tables between the isolated thread in `oddPlay` (A -> (B => C))
+            //    and its compacted play `bodyOddPlay` (A x B -> C):
+            //    `threadIndices[k]` = index in `oddPlay` of body move `k` (with slot 0 = `activeThread`).
+            //    `indexInThread`    = inverse map (`oddPlay` index -> `bodyOddPlay` index).
+            const threadIndices: number[] = [];
+            const indexInThread = new Map<number, number>();
+            for (let i = activeThread; i < oddPlay.length; i++) {
+                if (threadOf[i] === activeThread) {
+                    indexInThread.set(i, threadIndices.length);
+                    threadIndices.push(i);
+                }
+            }
+
+            // 3) Translate the active thread from A -> (B => C) to `bodyOddPlay` in A x B -> C.
+            // Index 0 in A x B -> C combines outer context A (`oddPlay[0]`) with this call's B (`oddPlay[activeThread]`).
+            const initialBodyLabel: Label = hasOuterContext
+                ? { kind: "pair", left: oddPlay[0].label, right: oddPlay[activeThread].label }
+                : oddPlay[activeThread].label;
+
+            const bodyOddPlay: Sequence = [
+                { label: initialBodyLabel, node: bodyStrategy.contextArena },
+            ];
+
+            // Translate the remaining moves of the active thread into `bodyStrategy`'s arena nodes and indices.
+            for (let k = 1; k < threadIndices.length; k++) {
+                const moveIdx = threadIndices[k];
+                const move = oddPlay[moveIdx];
+                const bodyNode = toBodyNode.get(move.node);
+                if (!bodyNode) {
+                    throw new Error(`Curried node at index ${moveIdx} (${move.node.path.join(".")}) has no counterpart in body arena.`);
+                }
+                if (move.back_edge === undefined) {
+                    throw new Error(`Invalid curried play: thread move at index ${moveIdx} (${move.node.path.join(".")}) has no back_edge.`);
+                }
+
+                let bodyBackEdge: number | undefined;
+                if (move.back_edge === 0) {
+                    // Move justified by outer A (`0` in A -> (B => C)) -> combined A x B (`0` in A x B -> C).
+                    bodyBackEdge = 0;
+                } else if (move.back_edge === activeThread) {
+                    // Move justified by this call's initial B (`activeThread` in A -> (B => C)):
+                    // - initial move of C (`bodyStrategy.resultArena`) is free (`undefined`) in A x B -> C;
+                    // - moves inside B justify combined A x B (`0`) in A x B -> C.
+                    bodyBackEdge = bodyNode === bodyStrategy.resultArena ? undefined : 0;
+                } else {
+                    // Move justified by a later move in this call -> its compacted index in `bodyOddPlay`.
+                    bodyBackEdge = indexInThread.get(move.back_edge);
+                    if (bodyBackEdge === undefined) {
+                        throw new Error(`Invalid curried play: move at index ${moveIdx} justifies index ${move.back_edge} outside thread ${activeThread}.`);
+                    }
+                }
+
+                bodyOddPlay.push({
+                    label: move.label,
+                    node: bodyNode,
+                    back_edge: bodyBackEdge,
+                });
+            }
+
+            // 4) Query `bodyStrategy` in A x B -> C and translate `bodyResponse` back to A -> (B => C).
+            const bodyResponse = bodyStrategy.respond(bodyOddPlay);
+            if (!bodyResponse) {
+                return undefined;
+            }
+
+            const curriedNode = fromBodyNode.get(bodyResponse.node);
+            if (!curriedNode) {
+                throw new Error(`Body strategy returned node ${bodyResponse.node.path.join(".")} with no counterpart in curried arena.`);
+            }
+
+            // Invert step 3's justifier translation (A x B -> C back to A -> (B => C)):
+            let curriedBackEdge: number | undefined;
+            if (bodyResponse.back_edge === undefined) {
+                // Free initial move of C in A x B -> C -> answers this call's initial B (`activeThread`).
+                curriedBackEdge = activeThread;
+            } else if (bodyResponse.back_edge === 0) {
+                // Combined A x B (`0` in body) splits back into outer A (`0`, path under `param`)
+                // vs. this call's B (`activeThread`, path under `result.param`).
+                curriedBackEdge = curriedNode.path[0] === "param" ? 0 : activeThread;
+            } else {
+                // Later body move index -> its original index in `oddPlay`.
+                curriedBackEdge = threadIndices[bodyResponse.back_edge];
+            }
+            if (curriedBackEdge === undefined) {
+                throw new Error(`Body strategy returned out-of-range back_edge ${bodyResponse.back_edge} for thread of length ${threadIndices.length}.`);
+            }
+
+            return {
+                label: bodyResponse.label,
+                node: curriedNode,
+                back_edge: curriedBackEdge,
+                ...(bodyResponse.copyPath === undefined ? {} : { copyPath: remapCopyPath(bodyResponse.copyPath) }),
+            };
+        },
     };
 }
 
-// [[ .. x: t .. |- x ]]
-function sequencesFromVariable(
-    name: string,
-    context: Context,
-    contextArenaTree: ArenaTree,
-    resultArenaTree: ArenaTree,
-): Sequence[] {
-    const index = context.findLastIndex(([key, _]) => key === name);
-    const projection: projectionInfo = {
-        bindingPath: contextBindingPath(context.length, index),
+// Partial left pairing: combines `first` on C -> A and `second` on C -> B
+// into a strategy on C -> A x B, where:
+//   C = shared context, A = left result component, B = right result component.
+//
+// Plays in C -> A x B proceed in 3 phases:
+//   Phase 1: run `first` in C until it is ready to emit its initial answer iA in A.
+//   Phase 2: run `second` in C until it is ready to emit its initial answer iB in B, then emit <iA, iB>.
+//   Phase 3: interleave post-<iA, iB> moves between A (handled by `first`) and B (handled by `second`).
+export function pairStrategy(first: Strategy, second: Strategy): Strategy {
+    // Translates result paths from C -> A or C -> B into C -> A x B:
+    //   result... -> result.left...  (for A)
+    //   result... -> result.right... (for B)
+    const remapResultPath = (side: "left" | "right") => (path: ArenaPath): ArenaPath => {
+        const [, ...rest] = path;
+        return ["result", side, ...rest];
     };
-    const originalSequences = copycatSequences(contextArenaTree, resultArenaTree, projection);
-    return originalSequences;
+
+    const remapCopyPath = (path: CopyPath, side: "left" | "right"): CopyPath => {
+        if ("left" in path) {
+            const left = remapCopyPath(path.left, side);
+            return "right" in path ? { left, right: remapCopyPath(path.right, side) } : { left };
+        }
+        if ("right" in path) {
+            return { right: remapCopyPath(path.right, side) };
+        }
+        const last = path[path.length - 1];
+        if (last === "pleft" || last === "pright") {
+            const arenaPath = path.slice(0, -1) as ArenaPath;
+            return arenaPath[0] === "result" ? ["result", side, ...arenaPath.slice(1), last] : path;
+        }
+        const arenaPath = path as ArenaPath;
+        return arenaPath[0] === "result" ? ["result", side, ...arenaPath.slice(1)] : path;
+    };
+
+    // Bidirectional maps between cloned nodes in C -> A x B and the original nodes
+    // of `first` (C -> A) and `second` (C -> B), so neither input strategy is mutated.
+    const toFirstCtxNode = new Map<ArenaTree, ArenaTree>();
+    const fromFirstCtxNode = new Map<ArenaTree, ArenaTree>();
+    const pairedContextArena = cloneArenaTree(first.contextArena, path => path, toFirstCtxNode, fromFirstCtxNode);
+
+    const toSecondCtxNode = mapSameArenas(pairedContextArena, second.contextArena);
+    const fromSecondCtxNode = mapSameArenas(second.contextArena, pairedContextArena);
+
+    const toFirstResultNode = new Map<ArenaTree, ArenaTree>();
+    const fromFirstResultNode = new Map<ArenaTree, ArenaTree>();
+    const firstResultChildren = (first.resultArena.children ?? []).map(child =>
+        cloneArenaTree(child, remapResultPath("left"), toFirstResultNode, fromFirstResultNode),
+    );
+
+    const toSecondResultNode = new Map<ArenaTree, ArenaTree>();
+    const fromSecondResultNode = new Map<ArenaTree, ArenaTree>();
+    const secondResultChildren = (second.resultArena.children ?? []).map(child =>
+        cloneArenaTree(child, remapResultPath("right"), toSecondResultNode, fromSecondResultNode),
+    );
+
+    // Paired result arena A x B: initial pair answer <iA, iB> at `result`, with A's and B's children underneath.
+    const pairedResultArena: ArenaTree = {
+        label: { kind: "pair", left: first.resultArena.label, right: second.resultArena.label },
+        children: [...firstResultChildren, ...secondResultChildren],
+        path: ["result"],
+        qa: "answer",
+        op: "proponent",
+        aggregate: first.resultArena.aggregate || second.resultArena.aggregate ? true : undefined,
+    };
+
+    return {
+        contextArena: pairedContextArena,
+        resultArena: pairedResultArena,
+        respond(oddPlay) {
+            // Locate the paired initial move <iA, iB> in `oddPlay`, if it has already been played.
+            const resultIdx = oddPlay.findIndex(move => move.node === pairedResultArena);
+            const preEnd = resultIdx >= 0 ? resultIdx : oddPlay.length;
+
+            // 1) Replay Phase 1 (`first` in C -> A) along the pre-<iA, iB> prefix of `oddPlay`.
+            //    Because `first` is deterministic, the first odd prefix where `first` returns
+            //    `first.resultArena` uniquely identifies `splitIdx` (the boundary between Phase 1 and Phase 2)
+            //    as well as `firstInitial` (iA).
+            const firstPrefix: Sequence = [{ label: oddPlay[0].label, node: first.contextArena }];
+            let splitIdx = -1;
+            let firstInitial: SequenceNode | undefined;
+
+            for (let k = 1; ; k += 2) {
+                const firstResponse = first.respond(firstPrefix);
+                if (!firstResponse) {
+                    if (resultIdx === -1 && k === preEnd) {
+                        return undefined;
+                    }
+                    throw new Error(`First strategy stopped responding while replaying Phase 1 at index ${k}.`);
+                }
+                if (firstResponse.node === first.resultArena) {
+                    splitIdx = k;
+                    firstInitial = firstResponse;
+                    break;
+                }
+                if (k === preEnd) {
+                    // Still in Phase 1 (before <iA, iB>): translate `first`'s move in C to C -> A x B.
+                    if (resultIdx !== -1) {
+                        throw new Error(`Invalid paired play: <iA, iB> appeared at index ${resultIdx} before first strategy finished Phase 1.`);
+                    }
+                    const pairedNode = fromFirstCtxNode.get(firstResponse.node);
+                    if (!pairedNode) {
+                        throw new Error(`First strategy returned non-context node ${firstResponse.node.path.join(".")} before emitting its initial result move.`);
+                    }
+                    return {
+                        label: firstResponse.label,
+                        node: pairedNode,
+                        back_edge: firstResponse.back_edge,
+                        ...(firstResponse.copyPath === undefined
+                            ? {}
+                            : { copyPath: remapCopyPath(firstResponse.copyPath, "left") }),
+                    };
+                }
+                if (k + 1 >= preEnd) {
+                    throw new Error(`Invalid paired play: expected odd pre-result prefix length, got ${preEnd}.`);
+                }
+                const pMove = oddPlay[k];
+                const oMove = oddPlay[k + 1];
+                const firstPNode = toFirstCtxNode.get(pMove.node);
+                const firstONode = toFirstCtxNode.get(oMove.node);
+                if (!firstPNode || !firstONode) {
+                    throw new Error(`Invalid paired play: Phase 1 moves at indices ${k}, ${k + 1} must be in context arena C.`);
+                }
+                firstPrefix.push(
+                    { label: pMove.label, node: firstPNode, back_edge: pMove.back_edge },
+                    { label: oMove.label, node: firstONode, back_edge: oMove.back_edge },
+                );
+            }
+
+            // 2) Phase 2 (`second` in C -> B, before <iA, iB> has been played).
+            //    Translate `oddPlay[0]` plus `oddPlay[splitIdx..]` from C -> A x B into `secondOddPlay` in C -> B.
+            if (resultIdx === -1) {
+                const secondIndices: number[] = [0];
+                const indexInSecond = new Map<number, number>([[0, 0]]);
+                const secondOddPlay: Sequence = [{ label: oddPlay[0].label, node: second.contextArena }];
+
+                for (let i = splitIdx; i < oddPlay.length; i++) {
+                    const move = oddPlay[i];
+                    const secondNode = toSecondCtxNode.get(move.node);
+                    if (!secondNode) {
+                        throw new Error(`Invalid paired play: Phase 2 move at index ${i} (${move.node.path.join(".")}) is not in context arena C.`);
+                    }
+                    if (move.back_edge === undefined) {
+                        throw new Error(`Invalid paired play: Phase 2 move at index ${i} (${move.node.path.join(".")}) has no back_edge.`);
+                    }
+                    const secondBackEdge = indexInSecond.get(move.back_edge);
+                    if (secondBackEdge === undefined) {
+                        throw new Error(`Invalid paired play: Phase 2 move at index ${i} justifies index ${move.back_edge} outside Phase 2.`);
+                    }
+                    indexInSecond.set(i, secondOddPlay.length);
+                    secondIndices.push(i);
+                    secondOddPlay.push({ label: move.label, node: secondNode, back_edge: secondBackEdge });
+                }
+
+                const secondResponse = second.respond(secondOddPlay);
+                if (!secondResponse) {
+                    return undefined;
+                }
+
+                if (secondResponse.node === second.resultArena) {
+                    // Both `first` (A) and `second` (B) are ready with their initial moves: emit <iA, iB>.
+                    const pairedCopyPath = pairCopyPaths(firstInitial.copyPath, secondResponse.copyPath);
+                    return {
+                        label: { kind: "pair", left: firstInitial.label, right: secondResponse.label },
+                        node: pairedResultArena,
+                        ...(pairedCopyPath === undefined ? {} : { copyPath: pairedCopyPath }),
+                    };
+                }
+
+                // Still in Phase 2: translate `second`'s move in C from C -> B back to C -> A x B.
+                const pairedNode = fromSecondCtxNode.get(secondResponse.node);
+                if (!pairedNode) {
+                    throw new Error(`Second strategy returned non-context node ${secondResponse.node.path.join(".")} before emitting its initial result move.`);
+                }
+                const pairedBackEdge = secondResponse.back_edge === undefined
+                    ? undefined
+                    : secondIndices[secondResponse.back_edge];
+                if (secondResponse.back_edge !== undefined && pairedBackEdge === undefined) {
+                    throw new Error(`Second strategy returned out-of-range back_edge ${secondResponse.back_edge} in Phase 2.`);
+                }
+                return {
+                    label: secondResponse.label,
+                    node: pairedNode,
+                    back_edge: pairedBackEdge,
+                    ...(secondResponse.copyPath === undefined
+                        ? {}
+                        : { copyPath: remapCopyPath(secondResponse.copyPath, "right") }),
+                };
+            }
+
+            // 3) Phase 3 (after <iA, iB> at `resultIdx`): partition moves by owning strategy.
+            //    Index 0 (initial C) and `resultIdx` (<iA, iB>) are shared by both sides.
+            //    Pre-<iA, iB> moves split at `splitIdx` (`first` owns 1..splitIdx-1, `second` owns splitIdx..resultIdx-1).
+            //    Post-<iA, iB> moves in A/B belong to `first`/`second`; O-moves in C follow `back_edge`
+            //    (handling late callbacks into Phase 1/2), and P-moves in C inherit `owner[i - 1]`.
+            const owner: ("first" | "second" | undefined)[] = new Array(oddPlay.length);
+            for (let i = 1; i < splitIdx; i++) {
+                owner[i] = "first";
+            }
+            for (let i = splitIdx; i < resultIdx; i++) {
+                owner[i] = "second";
+            }
+            for (let i = resultIdx + 1; i < oddPlay.length; i++) {
+                const move = oddPlay[i];
+                if (toFirstResultNode.has(move.node)) {
+                    owner[i] = "first";
+                } else if (toSecondResultNode.has(move.node)) {
+                    owner[i] = "second";
+                } else if (move.node.op === "opponent") {
+                    if (move.back_edge === undefined) {
+                        throw new Error(`Invalid paired play: Phase 3 opponent move at index ${i} (${move.node.path.join(".")}) has no back_edge.`);
+                    }
+                    const parentOwner = owner[move.back_edge];
+                    if (parentOwner === undefined) {
+                        throw new Error(`Invalid paired play: Phase 3 opponent move at index ${i} justifies unowned index ${move.back_edge}.`);
+                    }
+                    owner[i] = parentOwner;
+                } else {
+                    const prevOwner = owner[i - 1];
+                    if (prevOwner === undefined) {
+                        throw new Error(`Invalid paired play: Phase 3 proponent move at index ${i} has no preceding owner.`);
+                    }
+                    owner[i] = prevOwner;
+                }
+            }
+
+            // Only the component owning the latest O-move needs to respond; the other component is ignored for this turn.
+            const activeSide = owner[oddPlay.length - 1];
+            if (activeSide === undefined) {
+                throw new Error(`Invalid paired play: latest move at index ${oddPlay.length - 1} has no owning component.`);
+            }
+
+            // Project `oddPlay` (C -> A x B) onto `activeSide`'s component play (`C -> A` or `C -> B`),
+            // keeping index translation tables `sideIndices` and `indexInSide`.
+            const isFirst = activeSide === "first";
+            const sideStrategy = isFirst ? first : second;
+            const sideCtxTo = isFirst ? toFirstCtxNode : toSecondCtxNode;
+            const sideCtxFrom = isFirst ? fromFirstCtxNode : fromSecondCtxNode;
+            const sideResTo = isFirst ? toFirstResultNode : toSecondResultNode;
+            const sideResFrom = isFirst ? fromFirstResultNode : fromSecondResultNode;
+            const side: "left" | "right" = isFirst ? "left" : "right";
+
+            const sideIndices: number[] = [0];
+            const indexInSide = new Map<number, number>([[0, 0]]);
+            const sideOddPlay: Sequence = [{ label: oddPlay[0].label, node: sideStrategy.contextArena }];
+
+            // Include this side's pre-<iA, iB> moves in C (Phase 1 for `first`, Phase 2 for `second`).
+            const [preStart, preStop] = isFirst ? [1, splitIdx] : [splitIdx, resultIdx];
+            for (let i = preStart; i < preStop; i++) {
+                const move = oddPlay[i];
+                const sideNode = sideCtxTo.get(move.node);
+                if (!sideNode) {
+                    throw new Error(`Invalid paired play: pre-result move at index ${i} (${move.node.path.join(".")}) is not in context arena C.`);
+                }
+                if (move.back_edge === undefined) {
+                    throw new Error(`Invalid paired play: pre-result move at index ${i} (${move.node.path.join(".")}) has no back_edge.`);
+                }
+                const sideBackEdge = indexInSide.get(move.back_edge);
+                if (sideBackEdge === undefined) {
+                    throw new Error(`Invalid paired play: pre-result move at index ${i} justifies index ${move.back_edge} outside ${activeSide} component.`);
+                }
+                indexInSide.set(i, sideOddPlay.length);
+                sideIndices.push(i);
+                sideOddPlay.push({ label: move.label, node: sideNode, back_edge: sideBackEdge });
+            }
+
+            // Unwrap `<iA, iB>` at `resultIdx` into this side's free initial move (`iA` or `iB`).
+            const pairedLabel = oddPlay[resultIdx].label;
+            if (pairedLabel.kind !== "pair") {
+                throw new Error(`Invalid paired play: expected pair label at <iA, iB> index ${resultIdx}, got ${pairedLabel.kind}.`);
+            }
+            indexInSide.set(resultIdx, sideOddPlay.length);
+            sideIndices.push(resultIdx);
+            sideOddPlay.push({
+                label: isFirst ? pairedLabel.left : pairedLabel.right,
+                node: sideStrategy.resultArena,
+            });
+
+            // Include post-<iA, iB> moves owned by `activeSide`.
+            for (let i = resultIdx + 1; i < oddPlay.length; i++) {
+                if (owner[i] !== activeSide) {
+                    continue;
+                }
+                const move = oddPlay[i];
+                const sideNode = sideCtxTo.get(move.node) ?? sideResTo.get(move.node);
+                if (!sideNode) {
+                    throw new Error(`Invalid paired play: Phase 3 move at index ${i} (${move.node.path.join(".")}) has no counterpart in ${activeSide} arena.`);
+                }
+                if (move.back_edge === undefined) {
+                    throw new Error(`Invalid paired play: Phase 3 move at index ${i} (${move.node.path.join(".")}) has no back_edge.`);
+                }
+                const sideBackEdge = indexInSide.get(move.back_edge);
+                if (sideBackEdge === undefined) {
+                    throw new Error(`Invalid paired play: Phase 3 move at index ${i} justifies index ${move.back_edge} outside ${activeSide} component.`);
+                }
+                indexInSide.set(i, sideOddPlay.length);
+                sideIndices.push(i);
+                sideOddPlay.push({ label: move.label, node: sideNode, back_edge: sideBackEdge });
+            }
+
+            // Query `activeSide`'s strategy and translate its reply from C -> A (or C -> B) back to C -> A x B.
+            const sideResponse = sideStrategy.respond(sideOddPlay);
+            if (!sideResponse) {
+                return undefined;
+            }
+
+            const pairedNode = sideCtxFrom.get(sideResponse.node) ?? sideResFrom.get(sideResponse.node);
+            if (!pairedNode) {
+                throw new Error(`${activeSide} strategy returned node ${sideResponse.node.path.join(".")} with no counterpart in paired arena.`);
+            }
+
+            const pairedBackEdge = sideResponse.back_edge === undefined
+                ? undefined
+                : sideIndices[sideResponse.back_edge];
+            if (sideResponse.back_edge !== undefined && pairedBackEdge === undefined) {
+                throw new Error(`${activeSide} strategy returned out-of-range back_edge ${sideResponse.back_edge} in Phase 3.`);
+            }
+
+            return {
+                label: sideResponse.label,
+                node: pairedNode,
+                back_edge: pairedBackEdge,
+                ...(sideResponse.copyPath === undefined
+                    ? {}
+                    : { copyPath: remapCopyPath(sideResponse.copyPath, side) }),
+            };
+        },
+    };
+}
+
+// Builds the CBV evaluation strategy on (A => B) x A -> B from the argument and result types.
+export function evalStrategyFromTypes(argumentType: Type, resultType: Type): Strategy {
+    const contextType: Type = {
+        kind: "ProductType",
+        left: { kind: "FunctionType", parameter: argumentType, result: resultType },
+        right: argumentType,
+    };
+    const contextArena = typeToArenaTree(contextType, "param");
+    const resultArena = typeToArenaTree(resultType, "result");
+    return evalStrategy(contextArena, resultArena);
+}
+
+export function evalSequencesFromTypes(argumentType: Type, resultType: Type): SequencesResult {
+    return strategyToSequences(evalStrategyFromTypes(argumentType, resultType));
+}
+
+// CBV evaluation strategy on (A => B) x A -> B:
+//   - Immediately applies the function (A => B) to the argument A by copying the initial A label
+//     from `param` (right factor) to `param.left.param`.
+//   - Thereafter plays deterministic copycat between the two copies of A
+//     (`param.left.param...` <-> `param.right...`) and the two copies of B
+//     (`param.left.result...` <-> `result...`).
+export function evalStrategy(contextArena: ArenaTree, resultArena: ArenaTree): Strategy {
+    const paramNode = contextArena.children?.find(
+        child => child.path.length === 3 && startsWith(child.path, ["param", "left", "param"]),
+    );
+    if (!paramNode || contextArena.label.kind !== "pair") {
+        throw new Error("Expected eval context arena of the form (A => B) x A.");
+    }
+
+    const copycatNodes = new Map<ArenaTree, ArenaTree>();
+    mapCopycatNodes(contextArena, ["param", "left", "param"], contextArena, ["param", "right"], copycatNodes, false);
+    mapCopycatNodes(contextArena, ["param", "left", "result"], resultArena, ["result"], copycatNodes, true);
+
+    return {
+        contextArena,
+        resultArena,
+        respond(oddPlay) {
+            if (oddPlay.length === 0) {
+                throw new Error("Expected a non-empty odd-length play in eval strategy.");
+            }
+            // Initial move: Opponent gives <*, a> in (A => B) x A; invoke A => B with argument `a`.
+            if (oddPlay.length === 1) {
+                const initLabel = oddPlay[0].label;
+                if (initLabel.kind !== "pair") {
+                    throw new Error(`Expected pair label for initial eval context move, got ${initLabel.kind}.`);
+                }
+                return {
+                    label: initLabel.right,
+                    node: paramNode,
+                    back_edge: 0,
+                };
+            }
+
+            // Copycat: every Proponent move at odd index `2k + 1` mirrors the immediately preceding
+            // Opponent move at `2k`, so the copycat partner of `lastMove.back_edge` is `lastMove.back_edge - 1`
+            // (except when copying `param.left.result` to the free initial answer `result`).
+            const lastMove = oddPlay[oddPlay.length - 1];
+            const copycatNode = copycatNodes.get(lastMove.node);
+            if (!copycatNode) {
+                throw new Error(`No eval copycat counterpart for move at ${lastMove.node.path.join(".")}.`);
+            }
+            if (lastMove.back_edge === undefined) {
+                throw new Error(`Expected non-initial opponent move at ${lastMove.node.path.join(".")} to have a back_edge.`);
+            }
+            if (copycatNode === resultArena) {
+                return {
+                    label: lastMove.label,
+                    node: resultArena,
+                };
+            }
+            if (lastMove.back_edge < 1) {
+                throw new Error(`Expected opponent move at ${lastMove.node.path.join(".")} to justify a proponent move at index >= 1, got ${lastMove.back_edge}.`);
+            }
+            return {
+                label: lastMove.label,
+                node: copycatNode,
+                back_edge: lastMove.back_edge - 1,
+            };
+        },
+    };
+}
+
+// Strategy composition: combines `first` on A -> B and `second` on B -> C
+// into a strategy on A -> C by simulating parallel interaction across B and hiding B, where:
+//   A = outer context (external), B = intermediate boundary (hidden), C = outer result (external).
+//
+// Because `oddPlay` in A -> C omits all B-moves, `respond(oddPlay)` simulates `first` and `second`
+// playing against each other from move 0, using `oddPlay` as the script for the external Opponent.
+export function composeStrategy(first: Strategy, second: Strategy): Strategy {
+    // Drops copyPath references pointing into the hidden intermediate arena B
+    // ("result" for `first`, "param" for `second`).
+    const keepVisibleCopyPath = (path: CopyPath, hiddenRoot: "param" | "result"): CopyPath | undefined => {
+        if ("left" in path || "right" in path) {
+            const left = "left" in path ? keepVisibleCopyPath(path.left, hiddenRoot) : undefined;
+            const right = "right" in path ? keepVisibleCopyPath(path.right, hiddenRoot) : undefined;
+            return pairCopyPaths(left, right);
+        }
+        return path[0] === hiddenRoot ? undefined : path;
+    };
+
+    // Clone external arenas A (from `first`) and C (from `second`) so neither strategy is mutated.
+    const toFirstA = new Map<ArenaTree, ArenaTree>();
+    const fromFirstA = new Map<ArenaTree, ArenaTree>();
+    const composedContextArena = cloneArenaTree(first.contextArena, path => path, toFirstA, fromFirstA);
+
+    const toSecondC = new Map<ArenaTree, ArenaTree>();
+    const fromSecondC = new Map<ArenaTree, ArenaTree>();
+    const composedResultArena = cloneArenaTree(second.resultArena, path => path, toSecondC, fromSecondC);
+
+    // Bidirectional mirror across the hidden boundary B:
+    // `first.resultArena` (B in A -> B) <-> `second.contextArena` (B in B -> C).
+    // A P-move by one strategy in B becomes an O-move for the other strategy across `bMirror`.
+    const bMirror = new Map<ArenaTree, ArenaTree>();
+    mapCopycatNodes(first.resultArena, ["result"], second.contextArena, ["param"], bMirror, true);
+
+    return {
+        contextArena: composedContextArena,
+        resultArena: composedResultArena,
+        respond(oddPlay) {
+            if (oddPlay.length === 0 || oddPlay.length % 2 === 0) {
+                throw new Error(`Expected a non-empty odd-length play in composed strategy, got length ${oddPlay.length}.`);
+            }
+            if (oddPlay[0].node !== composedContextArena) {
+                throw new Error(`Invalid composed play: expected initial move at context arena A, got ${oddPlay[0].node.path.join(".")}.`);
+            }
+
+            // 1) Start the simulation from move 0 in A.
+            //    Seed `firstPlay` (A -> B) with `oddPlay[0]` (initial O-move in A); `secondPlay` (B -> C)
+            //    starts empty until `first` emits the initial B-move.
+            const firstPlay: Sequence = [{ label: oddPlay[0].label, node: first.contextArena }];
+            const secondPlay: Sequence = [];
+
+            // Index translation maps between `oddPlay` (A -> C), `firstPlay` (A -> B), and `secondPlay` (B -> C):
+            //   A moves: `firstIdxToExtIdx`    <-> `extIdxToFirstIdx`
+            //   C moves: `secondIdxToExtIdx`   <-> `extIdxToSecondIdx`
+            //   B moves: `firstIdxToSecondIdx` <-> `secondIdxToFirstIdx`
+            const firstIdxToExtIdx = new Map<number, number>([[0, 0]]);
+            const extIdxToFirstIdx = new Map<number, number>([[0, 0]]);
+            const secondIdxToExtIdx = new Map<number, number>();
+            const extIdxToSecondIdx = new Map<number, number>();
+            const firstIdxToSecondIdx = new Map<number, number>();
+            const secondIdxToFirstIdx = new Map<number, number>();
+
+            // `nextExtIdx` is the index of the next external P-move in `oddPlay` we are replaying;
+            // once `nextExtIdx === oddPlay.length`, the next external P-move is our actual reply.
+            let nextExtIdx = 1;
+            let turn: "first" | "second" = "first";
+
+            // Feeds the external Opponent's scripted move `oddPlay[oExtIdx]` into whichever strategy
+            // owns it (`firstPlay` for A, `secondPlay` for C) and returns whose turn is next.
+            const feedExternalOpponentMove = (oExtIdx: number): "first" | "second" => {
+                const oMove = oddPlay[oExtIdx];
+                if (oMove.back_edge === undefined) {
+                    throw new Error(`Invalid composed play: opponent move at index ${oExtIdx} (${oMove.node.path.join(".")}) has no back_edge.`);
+                }
+                const firstONode = toFirstA.get(oMove.node);
+                if (firstONode) {
+                    const firstBackEdge = extIdxToFirstIdx.get(oMove.back_edge);
+                    if (firstBackEdge === undefined) {
+                        throw new Error(`Invalid composed play: A-move at index ${oExtIdx} justifies index ${oMove.back_edge} outside A.`);
+                    }
+                    const firstIdx = firstPlay.length;
+                    firstPlay.push({ label: oMove.label, node: firstONode, back_edge: firstBackEdge });
+                    firstIdxToExtIdx.set(firstIdx, oExtIdx);
+                    extIdxToFirstIdx.set(oExtIdx, firstIdx);
+                    return "first";
+                }
+                const secondONode = toSecondC.get(oMove.node);
+                if (secondONode) {
+                    const secondBackEdge = extIdxToSecondIdx.get(oMove.back_edge);
+                    if (secondBackEdge === undefined) {
+                        throw new Error(`Invalid composed play: C-move at index ${oExtIdx} justifies index ${oMove.back_edge} outside C.`);
+                    }
+                    const secondIdx = secondPlay.length;
+                    secondPlay.push({ label: oMove.label, node: secondONode, back_edge: secondBackEdge });
+                    secondIdxToExtIdx.set(secondIdx, oExtIdx);
+                    extIdxToSecondIdx.set(oExtIdx, secondIdx);
+                    return "second";
+                }
+                throw new Error(`Invalid composed play: opponent move at index ${oExtIdx} (${oMove.node.path.join(".")}) belongs to neither A nor C.`);
+            };
+
+            // 2) Step the simulation: ask the active strategy (`first` or `second`) for its next P-move.
+            //    - Hidden move in B: forward straight to the other strategy as an O-move and flip `turn`.
+            //    - Visible move in A or C: return it if we reached the tip of `oddPlay`, otherwise replay
+            //      past `oddPlay[nextExtIdx]` and feed the external Opponent's reply `oddPlay[nextExtIdx + 1]`.
+            while (true) {
+                if (turn === "first") {
+                    const resp = first.respond(firstPlay);
+                    if (!resp) {
+                        if (nextExtIdx === oddPlay.length) {
+                            return undefined;
+                        }
+                        throw new Error(`First strategy stopped responding while replaying composed play before index ${nextExtIdx}.`);
+                    }
+
+                    const extANode = fromFirstA.get(resp.node);
+                    if (extANode) {
+                        // 2a) Visible move in A (from `first`): translate node & back_edge to A -> C.
+                        if (resp.back_edge === undefined) {
+                            throw new Error(`First strategy returned non-initial A-move ${resp.node.path.join(".")} with no back_edge.`);
+                        }
+                        const extBackEdge = firstIdxToExtIdx.get(resp.back_edge);
+                        if (extBackEdge === undefined) {
+                            throw new Error(`First strategy returned A-move ${resp.node.path.join(".")} justifying non-A index ${resp.back_edge}.`);
+                        }
+                        const visibleCopyPath = resp.copyPath === undefined
+                            ? undefined
+                            : keepVisibleCopyPath(resp.copyPath, "result");
+                        const extMove: SequenceNode = {
+                            label: resp.label,
+                            node: extANode,
+                            back_edge: extBackEdge,
+                            ...(visibleCopyPath === undefined ? {} : { copyPath: visibleCopyPath }),
+                        };
+
+                        // Reached the tip of `oddPlay`: this move is our response to the final O-move.
+                        if (nextExtIdx === oddPlay.length) {
+                            return extMove;
+                        }
+
+                        // Still replaying history: verify against `oddPlay[nextExtIdx]`, record in `firstPlay`,
+                        // then feed the external Opponent's next move `oddPlay[nextExtIdx + 1]` and advance.
+                        const recordedP = oddPlay[nextExtIdx];
+                        if (recordedP.node !== extANode || recordedP.back_edge !== extBackEdge) {
+                            throw new Error(`Composed play mismatch at index ${nextExtIdx}: expected A-move ${extANode.path.join(".")} (back_edge ${extBackEdge}), got ${recordedP.node.path.join(".")} (back_edge ${recordedP.back_edge}).`);
+                        }
+                        const firstIdx = firstPlay.length;
+                        firstPlay.push(resp);
+                        firstIdxToExtIdx.set(firstIdx, nextExtIdx);
+                        extIdxToFirstIdx.set(nextExtIdx, firstIdx);
+
+                        turn = feedExternalOpponentMove(nextExtIdx + 1);
+                        nextExtIdx += 2;
+                        continue;
+                    }
+
+                    // 2b) Hidden move in B (from `first`): do not touch `oddPlay`.
+                    //     Mirror into `second`'s B arena, translate its back_edge, append as P in `firstPlay`
+                    //     and as O in `secondPlay`, and hand `turn` to `second`.
+                    const secondBNode = bMirror.get(resp.node);
+                    if (!secondBNode) {
+                        throw new Error(`First strategy returned node ${resp.node.path.join(".")} outside both A and B.`);
+                    }
+                    let secondBackEdge: number | undefined;
+                    if (resp.node === first.resultArena) {
+                        // `first`'s free initial B-answer starts `secondPlay` at index 0 (no back_edge).
+                        if (secondPlay.length !== 0) {
+                            throw new Error("First strategy emitted its initial B-move more than once during composition.");
+                        }
+                        if (resp.back_edge !== undefined) {
+                            throw new Error(`Expected initial B-move from first strategy to have no back_edge, got ${resp.back_edge}.`);
+                        }
+                        secondBackEdge = undefined;
+                    } else {
+                        if (resp.back_edge === undefined) {
+                            throw new Error(`First strategy returned non-initial B-move ${resp.node.path.join(".")} with no back_edge.`);
+                        }
+                        secondBackEdge = firstIdxToSecondIdx.get(resp.back_edge);
+                        if (secondBackEdge === undefined) {
+                            throw new Error(`First strategy returned B-move ${resp.node.path.join(".")} justifying non-B index ${resp.back_edge}.`);
+                        }
+                    }
+
+                    const firstIdx = firstPlay.length;
+                    const secondIdx = secondPlay.length;
+                    firstPlay.push(resp);
+                    secondPlay.push({
+                        label: resp.label,
+                        node: secondBNode,
+                        ...(secondBackEdge === undefined ? {} : { back_edge: secondBackEdge }),
+                    });
+                    firstIdxToSecondIdx.set(firstIdx, secondIdx);
+                    secondIdxToFirstIdx.set(secondIdx, firstIdx);
+                    turn = "second";
+                } else {
+                    const resp = second.respond(secondPlay);
+                    if (!resp) {
+                        if (nextExtIdx === oddPlay.length) {
+                            return undefined;
+                        }
+                        throw new Error(`Second strategy stopped responding while replaying composed play before index ${nextExtIdx}.`);
+                    }
+
+                    const extCNode = fromSecondC.get(resp.node);
+                    if (extCNode) {
+                        // 2c) Visible move in C (from `second`): translate node & back_edge to A -> C.
+                        let extBackEdge: number | undefined;
+                        if (resp.node === second.resultArena) {
+                            if (resp.back_edge !== undefined) {
+                                throw new Error(`Expected initial C-move from second strategy to have no back_edge, got ${resp.back_edge}.`);
+                            }
+                            extBackEdge = undefined;
+                        } else {
+                            if (resp.back_edge === undefined) {
+                                throw new Error(`Second strategy returned non-initial C-move ${resp.node.path.join(".")} with no back_edge.`);
+                            }
+                            extBackEdge = secondIdxToExtIdx.get(resp.back_edge);
+                            if (extBackEdge === undefined) {
+                                throw new Error(`Second strategy returned C-move ${resp.node.path.join(".")} justifying non-C index ${resp.back_edge}.`);
+                            }
+                        }
+                        const visibleCopyPath = resp.copyPath === undefined
+                            ? undefined
+                            : keepVisibleCopyPath(resp.copyPath, "param");
+                        const extMove: SequenceNode = {
+                            label: resp.label,
+                            node: extCNode,
+                            ...(extBackEdge === undefined ? {} : { back_edge: extBackEdge }),
+                            ...(visibleCopyPath === undefined ? {} : { copyPath: visibleCopyPath }),
+                        };
+
+                        // Reached the tip of `oddPlay`: this move is our response to the final O-move.
+                        if (nextExtIdx === oddPlay.length) {
+                            return extMove;
+                        }
+
+                        // Still replaying history: verify against `oddPlay[nextExtIdx]`, record in `secondPlay`,
+                        // then feed the external Opponent's next move `oddPlay[nextExtIdx + 1]` and advance.
+                        const recordedP = oddPlay[nextExtIdx];
+                        if (recordedP.node !== extCNode || recordedP.back_edge !== extBackEdge) {
+                            throw new Error(`Composed play mismatch at index ${nextExtIdx}: expected C-move ${extCNode.path.join(".")} (back_edge ${extBackEdge}), got ${recordedP.node.path.join(".")} (back_edge ${recordedP.back_edge}).`);
+                        }
+                        const secondIdx = secondPlay.length;
+                        secondPlay.push(resp);
+                        secondIdxToExtIdx.set(secondIdx, nextExtIdx);
+                        extIdxToSecondIdx.set(nextExtIdx, secondIdx);
+
+                        turn = feedExternalOpponentMove(nextExtIdx + 1);
+                        nextExtIdx += 2;
+                        continue;
+                    }
+
+                    // 2d) Hidden move in B (from `second`): do not touch `oddPlay`.
+                    //     Mirror into `first`'s B arena, translate its back_edge, append as P in `secondPlay`
+                    //     and as O in `firstPlay`, and hand `turn` back to `first`.
+                    const firstBNode = bMirror.get(resp.node);
+                    if (!firstBNode) {
+                        throw new Error(`Second strategy returned node ${resp.node.path.join(".")} outside both B and C.`);
+                    }
+                    if (resp.back_edge === undefined) {
+                        throw new Error(`Second strategy returned B-move ${resp.node.path.join(".")} with no back_edge.`);
+                    }
+                    const firstBackEdge = secondIdxToFirstIdx.get(resp.back_edge);
+                    if (firstBackEdge === undefined) {
+                        throw new Error(`Second strategy returned B-move ${resp.node.path.join(".")} justifying non-B index ${resp.back_edge}.`);
+                    }
+
+                    const secondIdx = secondPlay.length;
+                    const firstIdx = firstPlay.length;
+                    secondPlay.push(resp);
+                    firstPlay.push({ label: resp.label, node: firstBNode, back_edge: firstBackEdge });
+                    firstIdxToSecondIdx.set(firstIdx, secondIdx);
+                    secondIdxToFirstIdx.set(secondIdx, firstIdx);
+                    turn = "first";
+                }
+            }
+        },
+    };
+}
+
+function freshenLabel(label: Label): Label {
+    switch (label.kind) {
+        case "unit":
+        case "literal":
+            return label;
+        case "natVar":
+            return { kind: "natVar", index: newVar() };
+        case "pair":
+            return {
+                kind: "pair",
+                left: freshenLabel(label.left),
+                right: freshenLabel(label.right),
+            };
+        default:
+            return assertNever(label);
+    }
+}
+
+// Plays a strategy to generate an even-prefix-closed set of sequences.
+export function strategyToSequences(strategy: Strategy): SequencesResult {
+    const { contextArena, resultArena } = strategy;
+    // Start with initial O-move from context arena.
+    const initState = initLegalityState([{ label: contextArena.label, node: contextArena }]);
+    if (!initState) {
+        throw new Error("Invalid initial strategy sequence.");
+    }
+
+    const { sequences, add } = collectUniqueSequences();
+
+    function explore(
+        oddState: LegalityState,
+        visitedOpponentQuestions: ReadonlySet<ArenaTree>,
+        seenOpponentNodes: ReadonlySet<ArenaTree>,
+    ): void {
+        // Get strategy response to odd sequence (ending in O-move)
+        const response = strategy.respond(oddState.sequence);
+        if (!response) {
+            return;
+        }
+
+        const evenState = tryAppendLegalMove(oddState, response);
+        if (!evenState) {
+            throw new Error(`Illegal proponent response for ${response.node.path.join(".")}.`);
+        }
+
+        // Add even sequence to collection;
+        // in the end, we'll have an even-prefix-closed set of sequences.
+        add(evenState.sequence);
+
+        // Now we'll try all possible legal O-moves from the current sequence.
+        const oView = evenState.oViewAt[evenState.sequence.length - 1];
+        for (const parentIdx of oView) {
+            // Go through every move in the O-view, choose a parent move, and add a move entailed by it.
+            const parentMove = evenState.sequence[parentIdx];
+            if (parentMove.node.op !== "proponent") {
+                continue;
+            }
+            for (const child of parentMove.node.children ?? []) {
+                if (child.op !== "opponent") {
+                    continue;
+                }
+                // We cap Opponent questions to avoid producing infinite sequences.
+                if (child.qa === "question" && visitedOpponentQuestions.has(child)) {
+                    continue;
+                }
+                // Don't reuse an already-used opponent label with a previous varIndex!
+                // TODO: update if conditionals are added.
+                const label = seenOpponentNodes.has(child) ? freshenLabel(child.label) : child.label;
+                const nextOddState = tryAppendLegalMove(evenState, {
+                    label,
+                    node: child,
+                    back_edge: parentIdx,
+                });
+                if (!nextOddState) {
+                    continue;
+                }
+
+                const nextVisitedQuestions = child.qa === "question"
+                    ? new Set(visitedOpponentQuestions).add(child)
+                    : visitedOpponentQuestions;
+                const nextSeenNodes = seenOpponentNodes.has(child)
+                    ? seenOpponentNodes
+                    : new Set(seenOpponentNodes).add(child);
+                explore(nextOddState, nextVisitedQuestions, nextSeenNodes);
+            }
+        }
+    }
+
+    explore(initState, new Set(), new Set([contextArena]));
+
+    return {
+        sequences,
+        contextArena,
+        resultArena,
+    };
+}
+
+export function pairCopyPaths(copyPath1: CopyPath | undefined, copyPath2: CopyPath | undefined): CopyPath | undefined {
+    if (copyPath1 === undefined) {
+        return copyPath2 === undefined ? undefined : { right: copyPath2 };
+    }
+    return copyPath2 === undefined ? { left: copyPath1 } : { left: copyPath1, right: copyPath2 };
 }
 
 export function hasAnyNat(label: Label): boolean {
@@ -1211,114 +1707,6 @@ export function projectLabel(label: Label, path: ArenaPath): Label {
         label = label[component];
     }
     return label;
-}
-
-function copycatSequences(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree, projection?: projectionInfo): Sequence[] {
-    const bindingPath: ArenaPath = projection?.bindingPath ?? ["param"];
-    const projectedLabel = projectLabel(contextArenaTree.label, bindingPath.slice(1));
-    const initialMatch = matchLabel(resultArenaTree.label, projectedLabel);
-    if (!initialMatch.ok) {
-        throw new Error("No matching move found in the other arena.");
-    }
-
-    const side = bindingPath.at(-1);
-    const copyPath: CopyArenaPath = side === "left" || side === "right"
-        ? [...bindingPath.slice(0, -1), side === "left" ? "pleft" : "pright"]
-        : bindingPath;
-
-    const initState = initLegalityState([
-        { label: contextArenaTree.label, node: contextArenaTree },
-        { label: resultArenaTree.label, node: resultArenaTree, copyPath },
-    ]);
-    if (!initState) {
-        throw new Error("Invalid initial copycat sequence.");
-    }
-
-    const copycatNodes = new Map<ArenaTree, ArenaTree>();
-    mapCopycatNodes(contextArenaTree, bindingPath, resultArenaTree, ["result"], copycatNodes, false);
-
-    const copycatMoveIndices = new Map<number, number>([[0, 1], [1, 0]]);
-    const visited = new Set<ArenaTree>([contextArenaTree, resultArenaTree]);
-    return dedupeSequences(copycatWorker(initState, copycatNodes, copycatMoveIndices, visited, initialMatch.constraints, resultArenaTree, true));
-}
-
-// // Return a narrowed version of the original sequence that matches the subsequence.
-// // Assumes *same* arena tree references were used for both sequences.
-// // This does not handle partiality.
-// function updateIfSubsequence(original: Sequence, subseq: Sequence): Sequence | undefined {
-//     let subIdx = 0;
-//     const substs = [];
-//     for (let i = 0; i < original.length; i++) {
-//         if (original[i].node === subseq[subIdx].node) {
-//             const matchResult = matchLabel(original[i].label, subseq[subIdx].label);
-//             if (!matchResult.ok) {
-//                 return undefined;
-//             }
-//             substs.push(...matchResult.constraints);
-//             subIdx++;
-//         }
-//     }
-//     if (subIdx !== subseq.length) {
-//         return undefined;
-//     }
-//     const result = substSequence(original, substs);
-//     return result;
-// }
-
-export function subsequencesMatch(seq1: Sequence, seq2: Sequence): MatchResult {
-    if (seq2.length !== seq1.length) return { ok: false };
-    const substs = [];
-    for (let i = 0; i < seq2.length; i++) {
-        if (!matchNode(seq1[i].node, seq2[i].node)) return { ok: false };
-        if (seq1[i].back_edge !== seq2[i].back_edge) return { ok: false };
-        const matchResult = matchLabel(seq1[i].label, seq2[i].label);
-        if (!matchResult.ok) return { ok: false };
-        substs.push(...matchResult.constraints);
-    }
-    return { ok: true, constraints: substs };
-}
-
-function matchNode(node1: ArenaTree, node2: ArenaTree): boolean {
-    const path1 = node1.path.join(",");
-    const path2 = node2.path.join(",");
-    return path1 === path2 && matchLabel(node1.label, node2.label).ok; // This shouldn't return constraints!
-}
-
-
-export function substSequence(seq1: Sequence, substs: Constraint[]): Sequence | undefined {
-    const solution = solveConstraints(substs);
-    if (!solution) return undefined;
-    return substSequenceWorker(seq1, solution);
-}
-
-export function substSequenceWorker(seq1: Sequence, solution: Substitution): Sequence {
-    const result = [];
-    for (const node of seq1) {
-        result.push({ ... node, label: substLabel(node.label, solution) });
-    }
-    return result;
-}
-
-export function substLabel(label: Label, subst: Substitution): Label {
-    switch (label.kind) {
-        case "unit":
-        case "literal":
-            return label;
-        case "natVar":
-            return subst.get(label.index) ?? label;
-        case "pair":
-            return {
-                kind: "pair",
-                left: substLabel(label.left, subst),
-                right: substLabel(label.right, subst),
-            };
-        default:
-            return assertNever(label);
-    }
-}
-
-type projectionInfo = {
-    bindingPath: ArenaPath;
 }
 
 export function startsWith(path: ArenaPath, prefix: ArenaPath): boolean {
@@ -1362,84 +1750,6 @@ export function mapCopycatNodes(
         copycatNodes.set(firstNode, secondNode);
         copycatNodes.set(secondNode, firstNode);
     }
-}
-
-function copycatWorker(
-    state: LegalityState,
-    copycatNodes: ReadonlyMap<ArenaTree, ArenaTree>,
-    copycatMoveIndices: ReadonlyMap<number, number>,
-    visited: ReadonlySet<ArenaTree>,
-    constraints: readonly Constraint[],
-    resultArena: ArenaTree,
-    recordCopyPath: boolean,
-): Sequence[] {
-    const current = substSequence(state.sequence, [...constraints]);
-    if (!current) {
-        throw new Error("No valid substitution found for sequence.");
-    }
-    const results: Sequence[] = [current];
-    const oView = state.oViewAt[state.oViewAt.length - 1];
-
-    for (const parentIdx of oView) {
-        const parentMove = state.sequence[parentIdx];
-        if (parentMove.node.op !== "proponent") {
-            continue;
-        }
-        for (const child of parentMove.node.children ?? []) {
-            if (child.op !== "opponent" || visited.has(child)) {
-                continue;
-            }
-            const afterO = tryAppendLegalMove(state, {
-                label: child.label,
-                node: child,
-                back_edge: parentIdx,
-            });
-            if (!afterO) {
-                continue;
-            }
-
-            const copycatNode = copycatNodes.get(child);
-            if (!copycatNode || visited.has(copycatNode)) {
-                throw new Error(`No matching copycat move found for ${child.path.join(".")}.`);
-            }
-            const matchResult = matchLabel(copycatNode.label, child.label);
-            if (!matchResult.ok) {
-                throw new Error(`Copycat labels do not match for ${child.path.join(".")} and ${copycatNode.path.join(".")}.`);
-            }
-            const pBackEdge = copycatNode === resultArena ? undefined : copycatMoveIndices.get(parentIdx);
-            const pMove: SequenceNode = {
-                label: copycatNode.label,
-                node: copycatNode,
-                back_edge: pBackEdge,
-                ...(recordCopyPath ? { copyPath: child.path } : {}),
-            };
-            const afterP = tryAppendLegalMove(afterO, pMove);
-            if (!afterP) {
-                throw new Error(`Illegal copycat response for ${child.path.join(".")} -> ${copycatNode.path.join(".")}.`);
-            }
-
-            const oIdx = state.sequence.length;
-            const pIdx = oIdx + 1;
-            const nextCopycatMoveIndices = new Map(copycatMoveIndices);
-            nextCopycatMoveIndices.set(oIdx, pIdx);
-            nextCopycatMoveIndices.set(pIdx, oIdx);
-            const nextVisited = new Set(visited);
-            nextVisited.add(child);
-            nextVisited.add(copycatNode);
-
-            results.push(...copycatWorker(
-                afterP,
-                copycatNodes,
-                nextCopycatMoveIndices,
-                nextVisited,
-                [...constraints, ...matchResult.constraints],
-                resultArena,
-                recordCopyPath,
-            ));
-        }
-    }
-
-    return results;
 }
 
 export function allInterleavings(from: ArenaTree, to: ArenaTree): Sequence[] {
@@ -1518,37 +1828,6 @@ function allInterleavingsWorker(
     }
     return result;
 }
-
-
-// [[|- n]]
-function sequencesFromLiteral(value: number, contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): Sequence[] {
-    const seq: Sequence = [];
-    seq.push({ label: contextArenaTree.label, node: contextArenaTree });
-    seq.push({ label: { kind: "literal", value }, node: resultArenaTree }); // TODO: this will require deaggregation
-    return [seq];
-}
-
-// [[|- ()]]
-function sequencesFromUnit(contextArenaTree: ArenaTree, resultArenaTree: ArenaTree): Sequence[] {
-    const seq: Sequence = [];
-    seq.push({ label: contextArenaTree.label, node: contextArenaTree });
-    seq.push({ label: unitLabel, node: resultArenaTree });
-    return [seq];
-}
-
-// // TODO: use below so that we take ArenaTree as base, and extend it with additional properties for strategy representation
-// type ExtensibleTree<T> = T & { children?: ExtensibleTree<T>[] };
-
-// type ArenaETree = ExtensibleTree<{ label: string; aggregate?: true }>;
-
-// function blahERASETHIS(a: ArenaETree) {
-//     switch (a.label) {
-//         case "someLabel": // replace with actual label cases
-//             // handle the case
-//             break;
-//     }
-//     a.children?.forEach(blahERASETHIS);
-// }
 
 type PositionedSequenceNode = Pick<SequenceNode, "label" | "back_edge"> &
     Pick<ArenaTree, "qa" | "op"> & { x: number; y: number };

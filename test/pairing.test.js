@@ -18,12 +18,19 @@ registerHooks({
 });
 
 const { unitLabel } = await import("../dist/arena.js");
+const { parseType, parseTypingJudgment } = await import("../dist/parser.js");
 const {
   allInterleavings,
+  composeStrategy,
+  dedupeSequences,
+  evalStrategyFromTypes,
   initLegalityState,
-  pairSequence,
-  pairSequences,
+  maximalSequences,
+  pairStrategy,
+  strategyFromTerm,
+  strategyToSequences,
   tryAppendLegalMove,
+  typingJudgmentToTypedTerm,
 } = await import("../dist/strategy.js");
 
 function makeNode(path, op, qa, label = unitLabel, children) {
@@ -44,6 +51,24 @@ function nvar(index) {
 
 function pair(left, right) {
   return { kind: "pair", left, right };
+}
+
+function strategyFromSequences(contextArena, resultArena, sequences) {
+  const keyOf = seq => JSON.stringify(seq.map(m => [m.node.path, m.back_edge ?? null]));
+  const responseMap = new Map();
+  for (const seq of sequences) {
+    for (let i = 1; i < seq.length; i += 2) {
+      responseMap.set(keyOf(seq.slice(0, i)), seq[i]);
+    }
+  }
+  return {
+    contextArena,
+    resultArena,
+    respond(oddPlay) {
+      const template = responseMap.get(keyOf(oddPlay));
+      return template ? { ...template } : undefined;
+    },
+  };
 }
 
 test("LegalityState enforces alternation, well-bracketing, free signals, O-visibility, and P-visibility", () => {
@@ -107,58 +132,52 @@ test("LegalityState enforces alternation, well-bracketing, free signals, O-visib
   assert.ok(tryAppendLegalMove(s2, move(qInner, unitLabel, 4)));
 });
 
-test("pairs ground values without duplicating empty tail chunks and unifies context labels", () => {
+test("pairs ground values and combines initial copy paths", () => {
   const iC1 = makeNode(["param"], "opponent", "answer", pair(unitLabel, nvar(0)));
   const iC2 = makeNode(["param"], "opponent", "answer", pair(unitLabel, nvar(1)));
   const iA = makeNode(["result"], "proponent", "answer", nvar(0));
   const iB = makeNode(["result"], "proponent", "answer", lit(5));
 
-  const res = pairSequences(
-    {
-      contextArena: iC1,
-      resultArena: iA,
-      sequences: [[move(iC1, pair(unitLabel, nvar(0))), move(iA, nvar(0))]],
+  const first = {
+    contextArena: iC1,
+    resultArena: iA,
+    respond(oddPlay) {
+      return { label: oddPlay[0].label.right, node: iA, copyPath: ["param", "pright"] };
     },
-    {
-      contextArena: iC2,
-      resultArena: iB,
-      sequences: [[move(iC2, pair(unitLabel, nvar(1))), move(iB, lit(5))]],
+  };
+  const second = {
+    contextArena: iC2,
+    resultArena: iB,
+    respond() {
+      return { label: lit(5), node: iB };
     },
-  );
+  };
 
+  const res = strategyToSequences(pairStrategy(first, second));
   assert.equal(res.sequences.length, 1);
   const [seq] = res.sequences;
   assert.equal(seq.length, 2);
   assert.deepEqual(seq[0].label, pair(unitLabel, nvar(0)));
   assert.deepEqual(seq[1].label, pair(nvar(0), lit(5)));
   assert.equal(seq[1].back_edge, undefined);
+  assert.deepEqual(seq[1].copyPath, { left: ["param", "pright"] });
 });
 
-test("deduplicates complete pairs without merging distinct labels or copy paths", () => {
-  const firstContext = makeNode(["param"], "opponent", "answer");
-  const secondContext = makeNode(["param"], "opponent", "answer");
-  const firstResult = makeNode(["result"], "proponent", "answer", nvar(0));
-  const secondResult = makeNode(["result"], "proponent", "answer");
+test("deduplicates sequences without merging distinct labels or copy paths", () => {
+  const context = makeNode(["param"], "opponent", "answer");
+  const result = makeNode(["result"], "proponent", "answer", nvar(0));
   const leftCopy = ["param", "pleft"];
   const rightCopy = ["param", "pright"];
-  const play = (label, copyPath) => [move(firstContext), { ...move(firstResult, label), copyPath }];
+  const play = (label, copyPath) => [move(context), { ...move(result, label), copyPath }];
 
-  const { sequences } = pairSequences({
-    contextArena: firstContext,
-    resultArena: firstResult,
-    sequences: [
-      play(lit(1), leftCopy),
-      play({ value: 1, kind: "literal" }, [...leftCopy]),
-      play(lit(1), rightCopy),
-      play(lit(2), leftCopy),
-    ],
-  }, {
-    contextArena: secondContext,
-    resultArena: secondResult,
-    sequences: [[move(secondContext), move(secondResult)]],
-  });
+  const unique = dedupeSequences([
+    play(lit(1), leftCopy),
+    play({ value: 1, kind: "literal" }, [...leftCopy]),
+    play(lit(1), rightCopy),
+    play(lit(2), leftCopy),
+  ]);
 
-  assert.deepEqual(sequences.map(([, result]) => [result.label.left, result.copyPath.left]), [
+  assert.deepEqual(unique.map(([, res]) => [res.label, res.copyPath]), [
     [lit(1), leftCopy], [lit(1), rightCopy], [lit(2), leftCopy],
   ]);
 });
@@ -176,148 +195,100 @@ test("deduplicates equivalent arena interleavings", () => {
   ]);
 });
 
-test("concatenates non-initial context calls sequentially and shifts s2 back pointers", () => {
+test("concatenates non-initial context calls sequentially and shifts second strategy back pointers", () => {
   // f: nat -> nat |- (f 1, f 2) : nat x nat
-  const af1 = makeNode(["param", "right", "result"], "opponent", "answer", nvar(10));
-  const qf1 = makeNode(["param", "right", "param"], "proponent", "question", nvar(11), [af1]);
-  const iC1 = makeNode(["param"], "opponent", "answer", pair(unitLabel, unitLabel), [qf1]);
-  const iA = makeNode(["result"], "proponent", "answer", nvar(10));
+  const mkCallStrategy = (argValue, answerVar) => {
+    const af = makeNode(["param", "right", "result"], "opponent", "answer", nvar(answerVar));
+    const qf = makeNode(["param", "right", "param"], "proponent", "question", nvar(answerVar + 1), [af]);
+    const iC = makeNode(["param"], "opponent", "answer", pair(unitLabel, unitLabel), [qf]);
+    const iR = makeNode(["result"], "proponent", "answer", nvar(answerVar));
+    return {
+      contextArena: iC,
+      resultArena: iR,
+      respond(oddPlay) {
+        if (oddPlay.length === 1) return move(qf, lit(argValue), 0);
+        if (oddPlay.length === 3) return move(iR, oddPlay[2].label);
+        return undefined;
+      },
+    };
+  };
 
-  const af2 = makeNode(["param", "right", "result"], "opponent", "answer", nvar(20));
-  const qf2 = makeNode(["param", "right", "param"], "proponent", "question", nvar(21), [af2]);
-  const iC2 = makeNode(["param"], "opponent", "answer", pair(unitLabel, unitLabel), [qf2]);
-  const iB = makeNode(["result"], "proponent", "answer", nvar(20));
+  const res = strategyToSequences(pairStrategy(mkCallStrategy(1, 10), mkCallStrategy(2, 20)));
+  assert.deepEqual(res.sequences.map(s => s.length), [2, 4, 6]);
+  assert.ok(res.sequences.every(s => initLegalityState(s)));
 
-  const res = pairSequences(
-    {
-      contextArena: iC1,
-      resultArena: iA,
-      sequences: [[
-        move(iC1),
-        move(qf1, lit(1), 0),
-        move(af1, nvar(10), 1),
-        move(iA, nvar(10)),
-      ]],
-    },
-    {
-      contextArena: iC2,
-      resultArena: iB,
-      sequences: [[
-        move(iC2),
-        move(qf2, lit(2), 0),
-        move(af2, nvar(20), 1),
-        move(iB, nvar(20)),
-      ]],
-    },
-  );
-
-  assert.equal(res.sequences.length, 1);
-  const [seq] = res.sequences;
+  const [seq] = maximalSequences(res.sequences);
   assert.deepEqual(seq.map(m => m.back_edge), [undefined, 0, 1, 0, 3, undefined]);
   assert.deepEqual(seq[1].label, lit(1));
-  assert.deepEqual(seq[2].label, nvar(10));
   assert.deepEqual(seq[3].label, lit(2));
-  assert.deepEqual(seq[4].label, nvar(20));
-  assert.deepEqual(seq[5].label, pair(nvar(10), nvar(20)));
+  assert.equal(seq[2].label.kind, "natVar");
+  assert.equal(seq[4].label.kind, "natVar");
+  assert.notEqual(seq[2].label.index, seq[4].label.index);
+  assert.deepEqual(seq[5].label, pair(seq[2].label, seq[4].label));
 });
 
 test("keeps param O-moves inside atomic result turns and remaps back pointers across interleavings", () => {
   // f: nat -> nat |- (\x. f x, \y. f y)
-  const af1 = makeNode(["param", "right", "result"], "opponent", "answer", nvar(30));
-  const qf1 = makeNode(["param", "right", "param"], "proponent", "question", nvar(31), [af1]);
-  const iC1 = makeNode(["param"], "opponent", "answer", pair(unitLabel, unitLabel), [qf1]);
-  const aA = makeNode(["result", "result"], "proponent", "answer", nvar(30));
-  const qA = makeNode(["result", "param"], "opponent", "question", nvar(31), [aA]);
-  const iA = makeNode(["result"], "proponent", "answer", unitLabel, [qA]);
+  const mkClosureCall = (seed) => {
+    const af = makeNode(["param", "right", "result"], "opponent", "answer", nvar(seed));
+    const qf = makeNode(["param", "right", "param"], "proponent", "question", nvar(seed + 1), [af]);
+    const iC = makeNode(["param"], "opponent", "answer", pair(unitLabel, unitLabel), [qf]);
+    const aR = makeNode(["result", "result"], "proponent", "answer", nvar(seed));
+    const qR = makeNode(["result", "param"], "opponent", "question", nvar(seed + 1), [aR]);
+    const iR = makeNode(["result"], "proponent", "answer", unitLabel, [qR]);
+    return {
+      contextArena: iC,
+      resultArena: iR,
+      respond(oddPlay) {
+        if (oddPlay.length === 1) return move(iR);
+        if (oddPlay.length === 3) return move(qf, oddPlay[2].label, 0);
+        if (oddPlay.length === 5) return move(aR, oddPlay[4].label, 2);
+        return undefined;
+      },
+    };
+  };
 
-  const af2 = makeNode(["param", "right", "result"], "opponent", "answer", nvar(40));
-  const qf2 = makeNode(["param", "right", "param"], "proponent", "question", nvar(41), [af2]);
-  const iC2 = makeNode(["param"], "opponent", "answer", pair(unitLabel, unitLabel), [qf2]);
-  const aB = makeNode(["result", "result"], "proponent", "answer", nvar(40));
-  const qB = makeNode(["result", "param"], "opponent", "question", nvar(41), [aB]);
-  const iB = makeNode(["result"], "proponent", "answer", unitLabel, [qB]);
-
-  const res = pairSequences(
-    {
-      contextArena: iC1,
-      resultArena: iA,
-      sequences: [[
-        move(iC1),
-        move(iA),
-        move(qA, nvar(31), 1),
-        move(qf1, nvar(31), 0),
-        move(af1, nvar(30), 3),
-        move(aA, nvar(30), 2),
-      ]],
-    },
-    {
-      contextArena: iC2,
-      resultArena: iB,
-      sequences: [[
-        move(iC2),
-        move(iB),
-        move(qB, nvar(41), 1),
-        move(qf2, nvar(41), 0),
-        move(af2, nvar(40), 3),
-        move(aB, nvar(40), 2),
-      ]],
-    },
-  );
-
-  // Exactly 2 interleavings: U1 then V1, and V1 then U1 (never split on af1/af2)
-  assert.equal(res.sequences.length, 2);
-  for (const seq of res.sequences) {
+  const res = strategyToSequences(pairStrategy(mkClosureCall(30), mkClosureCall(40)));
+  assert.ok(res.sequences.every(seq => initLegalityState(seq)));
+  const max = maximalSequences(res.sequences);
+  // Exactly 2 maximal interleavings: left then right, and right then left (never split on af)
+  assert.equal(max.length, 2);
+  for (const seq of max) {
     assert.equal(seq.length, 10);
     assert.deepEqual(seq.map(m => m.back_edge), [undefined, undefined, 1, 0, 3, 2, 1, 0, 7, 6]);
-    assert.ok(initLegalityState(seq));
   }
-  // Result arena child paths are tagged with left/right
-  assert.deepEqual(res.sequences[0][2].node.path, ["result", "left", "param"]);
-  assert.deepEqual(res.sequences[0][6].node.path, ["result", "right", "param"]);
-  assert.deepEqual(res.sequences[1][2].node.path, ["result", "right", "param"]);
-  assert.deepEqual(res.sequences[1][6].node.path, ["result", "left", "param"]);
+  assert.deepEqual(max[0][2].node.path, ["result", "left", "param"]);
+  assert.deepEqual(max[0][6].node.path, ["result", "right", "param"]);
+  assert.deepEqual(max[1][2].node.path, ["result", "right", "param"]);
+  assert.deepEqual(max[1][6].node.path, ["result", "left", "param"]);
 });
 
 test("prunes higher-order interleavings that violate well-bracketing", () => {
   // A = (1 -> 1) -> 1, B = (1 -> 1) -> 1
-  // U1 = [qA, qk], U2 = [ak, aA]; V1 = [qB, ql], V2 = [al, aB]
   // Out of C(4,2) = 6 raw interleavings, U1 V1 U2 V2 and V1 U1 V2 U2 violate well-bracketing -> 4 valid.
-  const iC = makeNode(["param"], "opponent", "answer");
-  const ak = makeNode(["result", "left", "param", "result"], "opponent", "answer");
-  const qk = makeNode(["result", "left", "param", "param"], "proponent", "question", unitLabel, [ak]);
-  const aA = makeNode(["result", "left", "result"], "proponent", "answer");
-  const qA = makeNode(["result", "left", "param"], "opponent", "question", unitLabel, [qk, aA]);
-  const iA = makeNode(["result"], "proponent", "answer", unitLabel, [qA]);
+  const mkHo = () => {
+    const iC = makeNode(["param"], "opponent", "answer");
+    const ak = makeNode(["result", "param", "result"], "opponent", "answer");
+    const qk = makeNode(["result", "param", "param"], "proponent", "question", unitLabel, [ak]);
+    const aR = makeNode(["result", "result"], "proponent", "answer");
+    const qR = makeNode(["result", "param"], "opponent", "question", unitLabel, [qk, aR]);
+    const iR = makeNode(["result"], "proponent", "answer", unitLabel, [qR]);
+    return strategyFromSequences(iC, iR, [[
+      move(iC),
+      move(iR),
+      move(qR, unitLabel, 1),
+      move(qk, unitLabel, 2),
+      move(ak, unitLabel, 3),
+      move(aR, unitLabel, 2),
+    ]]);
+  };
 
-  const al = makeNode(["result", "right", "param", "result"], "opponent", "answer");
-  const ql = makeNode(["result", "right", "param", "param"], "proponent", "question", unitLabel, [al]);
-  const aB = makeNode(["result", "right", "result"], "proponent", "answer");
-  const qB = makeNode(["result", "right", "param"], "opponent", "question", unitLabel, [ql, aB]);
-  const iB = makeNode(["result"], "proponent", "answer", unitLabel, [qB]);
+  const seqs = strategyToSequences(pairStrategy(mkHo(), mkHo())).sequences;
+  assert.ok(seqs.every(seq => initLegalityState(seq)));
+  const max = maximalSequences(seqs);
+  assert.equal(max.length, 4);
 
-  const pairedArena = makeNode(["result"], "proponent", "answer", pair(unitLabel, unitLabel), [qA, qB]);
-
-  const seq1 = [
-    move(iC),
-    move(iA),
-    move(qA, unitLabel, 1),
-    move(qk, unitLabel, 2),
-    move(ak, unitLabel, 3),
-    move(aA, unitLabel, 2),
-  ];
-  const seq2 = [
-    move(iC),
-    move(iB),
-    move(qB, unitLabel, 1),
-    move(ql, unitLabel, 2),
-    move(al, unitLabel, 3),
-    move(aB, unitLabel, 2),
-  ];
-
-  const paired = pairSequence(seq1, seq2, pairedArena);
-  assert.equal(paired.length, 4);
-
-  const signatures = paired.map(s =>
+  const signatures = max.map(s =>
     s.slice(2).map(m => m.node.path[1] === "left" ? "L" : "R").join("")
   ).sort();
   assert.deepEqual(signatures, [
@@ -326,40 +297,35 @@ test("prunes higher-order interleavings that violate well-bracketing", () => {
     "RRLLLLRR", // V1 U1 U2 V2
     "RRRRLLLL", // V1 V2 U1 U2
   ]);
-  for (const seq of paired) {
-    assert.ok(initLegalityState(seq));
-  }
 });
 
 test("prunes higher-order interleavings that violate O-visibility", () => {
   // A = 1 -> (1 -> 1): U1 = [qA(1), aA(2)], U2 = [qh(3), ah(4)]
   // B = (1 -> 1) -> 1: V1 = [qB(1), ql1(2)], V2 = [al1(3), ql2(2)], V3 = [al2(5), aB(2)]
-  // Playing V1 -> U1 -> V2 drops aA from O-view when ql2 jumps back to qB, pruning V1 U1 V2 U2 V3 and V1 U1 V2 V3 U2.
-  const iC = makeNode(["param"], "opponent", "answer");
-  const ah = makeNode(["result", "left", "result", "result"], "proponent", "answer");
-  const qh = makeNode(["result", "left", "result", "param"], "opponent", "question", unitLabel, [ah]);
-  const aA = makeNode(["result", "left", "result"], "proponent", "answer", unitLabel, [qh]);
-  const qA = makeNode(["result", "left", "param"], "opponent", "question", unitLabel, [aA]);
+  // Playing V1 -> U1 -> V2 drops aA from O-view when ql2 jumps back to qB, pruning 3 of 10 raw interleavings -> 7 valid.
+  const iC1 = makeNode(["param"], "opponent", "answer");
+  const ah = makeNode(["result", "result", "result"], "proponent", "answer");
+  const qh = makeNode(["result", "result", "param"], "opponent", "question", unitLabel, [ah]);
+  const aA = makeNode(["result", "result"], "proponent", "answer", unitLabel, [qh]);
+  const qA = makeNode(["result", "param"], "opponent", "question", unitLabel, [aA]);
   const iA = makeNode(["result"], "proponent", "answer", unitLabel, [qA]);
-
-  const al = makeNode(["result", "right", "param", "result"], "opponent", "answer");
-  const ql = makeNode(["result", "right", "param", "param"], "proponent", "question", unitLabel, [al]);
-  const aB = makeNode(["result", "right", "result"], "proponent", "answer");
-  const qB = makeNode(["result", "right", "param"], "opponent", "question", unitLabel, [ql, aB]);
-  const iB = makeNode(["result"], "proponent", "answer", unitLabel, [qB]);
-
-  const pairedArena = makeNode(["result"], "proponent", "answer", pair(unitLabel, unitLabel), [qA, qB]);
-
-  const seq1 = [
-    move(iC),
+  const s1 = strategyFromSequences(iC1, iA, [[
+    move(iC1),
     move(iA),
     move(qA, unitLabel, 1),
     move(aA, unitLabel, 2),
     move(qh, unitLabel, 3),
     move(ah, unitLabel, 4),
-  ];
-  const seq2 = [
-    move(iC),
+  ]]);
+
+  const iC2 = makeNode(["param"], "opponent", "answer");
+  const al = makeNode(["result", "param", "result"], "opponent", "answer");
+  const ql = makeNode(["result", "param", "param"], "proponent", "question", unitLabel, [al]);
+  const aB = makeNode(["result", "result"], "proponent", "answer");
+  const qB = makeNode(["result", "param"], "opponent", "question", unitLabel, [ql, aB]);
+  const iB = makeNode(["result"], "proponent", "answer", unitLabel, [qB]);
+  const s2 = strategyFromSequences(iC2, iB, [[
+    move(iC2),
     move(iB),
     move(qB, unitLabel, 1),
     move(ql, unitLabel, 2),
@@ -367,163 +333,200 @@ test("prunes higher-order interleavings that violate O-visibility", () => {
     move(ql, unitLabel, 2),
     move(al, unitLabel, 5),
     move(aB, unitLabel, 2),
-  ];
+  ]]);
 
-  const paired = pairSequence(seq1, seq2, pairedArena);
-  // Out of C(5,2) = 10 raw interleavings (all well-bracketed!), 3 fail O-visibility:
-  //   V1 U1 V2 U2 V3, V1 U1 V2 V3 U2, V1 V2 U1 V3 U2 -> 7 valid!
-  // Wait: check V1 V2 U1 V3 U2: aB jumps back to qB, dropping aA from O-view!
-  assert.equal(paired.length, 7);
+  const seqs = strategyToSequences(pairStrategy(s1, s2)).sequences;
+  assert.ok(seqs.every(seq => initLegalityState(seq)));
+  const max = maximalSequences(seqs).filter(s => s.length === 12);
+  assert.equal(max.length, 7);
 
-  const signatures = paired.map(s =>
+  const signatures = max.map(s =>
     s.slice(2).map(m => m.node.path[1] === "left" ? "L" : "R").join("")
   );
   assert.ok(!signatures.includes("RRLLRRLLRR")); // V1 U1 V2 U2 V3 (aA dropped by ql2)
   assert.ok(!signatures.includes("RRLLRRRRLL")); // V1 U1 V2 V3 U2 (aA dropped by ql2 & aB)
   assert.ok(!signatures.includes("RRRRLLRRLL")); // V1 V2 U1 V3 U2 (aA dropped by aB)
-  for (const seq of paired) {
-    assert.ok(initLegalityState(seq));
-  }
 });
 
 test("supports late callbacks pointing back into s1/s2 after the paired initial move", () => {
   // C = ((1 -> 1) -> (1 -> 1)):
   // s1 = [qf(0), af(1)]; s2 = [qf(0), af(1)];
-  // After <iA, iB>, A calls h1 = qh(2), and O invokes callback qg(1) into s1!
-  const ah = makeNode(["param", "result", "result"], "opponent", "answer");
-  const qh = makeNode(["param", "result", "param"], "proponent", "question", unitLabel, [ah]);
-  const ag = makeNode(["param", "param", "result"], "proponent", "answer");
-  const qg = makeNode(["param", "param", "param"], "opponent", "question", unitLabel, [ag]);
-  const af = makeNode(["param", "result"], "opponent", "answer", unitLabel, [qh]);
-  const qf = makeNode(["param", "param"], "proponent", "question", unitLabel, [qg, af]);
-  const iC = makeNode(["param"], "opponent", "answer", unitLabel, [qf]);
+  // After <iA, iB>, A calls h1 = qh(2) and O invokes callback qg(1) into s1;
+  // then B calls h2 = qh(4) and O invokes callback qg(3) into s2.
+  const mkLate = () => {
+    const ah = makeNode(["param", "result", "result"], "opponent", "answer");
+    const qh = makeNode(["param", "result", "param"], "proponent", "question", unitLabel, [ah]);
+    const ag = makeNode(["param", "param", "result"], "proponent", "answer");
+    const qg = makeNode(["param", "param", "param"], "opponent", "question", unitLabel, [ag]);
+    const af = makeNode(["param", "result"], "opponent", "answer", unitLabel, [qh]);
+    const qf = makeNode(["param", "param"], "proponent", "question", unitLabel, [qg, af]);
+    const iC = makeNode(["param"], "opponent", "answer", unitLabel, [qf]);
+    const aR = makeNode(["result", "result"], "proponent", "answer");
+    const qR = makeNode(["result", "param"], "opponent", "question", unitLabel, [aR]);
+    const iR = makeNode(["result"], "proponent", "answer", unitLabel, [qR]);
+    return {
+      contextArena: iC,
+      resultArena: iR,
+      respond(oddPlay) {
+        if (oddPlay.length === 1) return move(qf, unitLabel, 0);
+        if (oddPlay.length === 3) return move(iR);
+        const last = oddPlay[oddPlay.length - 1];
+        if (last.node === qR) return move(qh, unitLabel, 2);
+        if (last.node === qg) return move(ag, unitLabel, oddPlay.length - 1);
+        if (last.node === ah) return move(aR, unitLabel, 4);
+        return undefined;
+      },
+    };
+  };
 
-  const aA = makeNode(["result", "left", "result"], "proponent", "answer");
-  const qA = makeNode(["result", "left", "param"], "opponent", "question", unitLabel, [aA]);
-  const iA = makeNode(["result"], "proponent", "answer", unitLabel, [qA]);
+  const paired = pairStrategy(mkLate(), mkLate());
+  const iC = paired.contextArena;
+  const qf = iC.children[0];
+  const [qg, af] = qf.children;
+  const qh = af.children[0];
+  const ah = qh.children[0];
+  const [qA, qB] = paired.resultArena.children;
 
-  const aB = makeNode(["result", "right", "result"], "proponent", "answer");
-  const qB = makeNode(["result", "right", "param"], "opponent", "question", unitLabel, [aB]);
-  const iB = makeNode(["result"], "proponent", "answer", unitLabel, [qB]);
+  const play = [move(iC)];
+  play.push(paired.respond(play)); // 1: s1 qf(0)
+  play.push(move(af, unitLabel, 1)); // 2: s1 af(1)
+  play.push(paired.respond(play)); // 3: s2 qf(0)
+  play.push(move(af, unitLabel, 3)); // 4: s2 af(3)
+  play.push(paired.respond(play)); // 5: <iA, iB>
+  play.push(move(qA, unitLabel, 5)); // 6: qA(5)
+  play.push(paired.respond(play)); // 7: qh(2) -> points into s1
+  play.push(move(qg, unitLabel, 1)); // 8: qg(1) -> callback into s1
+  play.push(paired.respond(play)); // 9: ag(8)
+  play.push(move(ah, unitLabel, 7)); // 10: ah(7)
+  play.push(paired.respond(play)); // 11: aA(6)
+  play.push(move(qB, unitLabel, 5)); // 12: qB(5)
+  play.push(paired.respond(play)); // 13: qh(4) -> points into s2
+  play.push(move(qg, unitLabel, 3)); // 14: qg(3) -> callback into s2
+  play.push(paired.respond(play)); // 15: ag(14)
+  play.push(move(ah, unitLabel, 13)); // 16: ah(13)
+  play.push(paired.respond(play)); // 17: aB(12)
 
-  const pairedArena = makeNode(["result"], "proponent", "answer", pair(unitLabel, unitLabel), [qA, qB]);
-
-  const seq1 = [
-    move(iC),
-    move(qf, unitLabel, 0),
-    move(af, unitLabel, 1),
-    move(iA),
-    move(qA, unitLabel, 3),
-    move(qh, unitLabel, 2),
-    move(qg, unitLabel, 1),
-    move(ag, unitLabel, 6),
-    move(ah, unitLabel, 5),
-    move(aA, unitLabel, 4),
-  ];
-  const seq2 = [
-    move(iC),
-    move(qf, unitLabel, 0),
-    move(af, unitLabel, 1),
-    move(iB),
-    move(qB, unitLabel, 3),
-    move(qh, unitLabel, 2),
-    move(ah, unitLabel, 5),
-    move(aB, unitLabel, 4),
-  ];
-
-  const paired = pairSequence(seq1, seq2, pairedArena);
-  assert.equal(paired.length, 2);
-  for (const seq of paired) {
-    assert.ok(initLegalityState(seq));
-  }
-  // In U1 then V1: s1 is at 1..2, s2 is at 3..4, <iA,iB> at 5,
-  // U1's qh points to 2 (s1's af), qg points to 1 (s1's qf),
-  // V1's qh points to 4 (s2's af)!
-  const [uThenV] = paired;
-  assert.equal(uThenV[7].back_edge, 2); // U1 qh -> s1 af
-  assert.equal(uThenV[8].back_edge, 1); // U1 qg -> s1 qf
-  assert.equal(uThenV[13].back_edge, 4); // V1 qh -> s2 af
+  assert.ok(initLegalityState(play));
+  assert.deepEqual(
+    play.map(m => m.back_edge),
+    [undefined, 0, 1, 0, 3, undefined, 5, 2, 1, 8, 7, 6, 5, 4, 3, 14, 13, 12],
+  );
 });
 
-test("handles full partial left pairing: Phase 1 deduplication, Phase 2 deduplication, and incomplete tails", () => {
+test("handles partial left pairing when first or second strategy diverges in Phase 1, 2, or 3", () => {
+  const mkPartial = (stopAt) => {
+    const af = makeNode(["param", "result"], "opponent", "answer");
+    const qf = makeNode(["param", "param"], "proponent", "question", unitLabel, [af]);
+    const iC = makeNode(["param"], "opponent", "answer", unitLabel, [qf]);
+    const aR = makeNode(["result", "result"], "proponent", "answer");
+    const qR = makeNode(["result", "param"], "opponent", "question", unitLabel, [aR]);
+    const iR = makeNode(["result"], "proponent", "answer", unitLabel, [qR]);
+    return {
+      contextArena: iC,
+      resultArena: iR,
+      respond(oddPlay) {
+        if (oddPlay.length === 1) return stopAt === 0 ? undefined : move(qf, unitLabel, 0);
+        if (oddPlay.length === 3) return stopAt === 1 ? undefined : move(iR);
+        if (oddPlay.length === 5) return stopAt === 2 ? undefined : move(aR, unitLabel, 4);
+        return undefined;
+      },
+    };
+  };
+
+  // Phase 1 diverges immediately -> empty even-prefix set
+  assert.deepEqual(strategyToSequences(pairStrategy(mkPartial(0), mkPartial(3))).sequences, []);
+
+  // Phase 1 diverges after qf -> stops before Phase 2
+  const phase1 = strategyToSequences(pairStrategy(mkPartial(1), mkPartial(3))).sequences;
+  assert.deepEqual(phase1.map(s => s.length), [2]);
+  assert.ok(phase1.every(s => initLegalityState(s)));
+
+  // Phase 2 diverges after second qf -> stops before <iA, iB>
+  const phase2 = strategyToSequences(pairStrategy(mkPartial(3), mkPartial(1))).sequences;
+  assert.deepEqual(phase2.map(s => s.length), [2, 4]);
+  assert.ok(phase2.every(s => initLegalityState(s)));
+
+  // Phase 3 diverges on second qB -> Phase 1, Phase 2, <iA, iB>, and first qA->aA all succeed
+  const phase3 = strategyToSequences(pairStrategy(mkPartial(3), mkPartial(2))).sequences;
+  assert.deepEqual(phase3.map(s => s.length).sort((a, b) => a - b), [2, 4, 6, 8]);
+  assert.ok(phase3.every(s => initLegalityState(s)));
+});
+
+test("Phase 1 emits plays even when right strategy diverges immediately", () => {
   const af1 = makeNode(["param", "result"], "opponent", "answer");
   const qf1 = makeNode(["param", "param"], "proponent", "question", unitLabel, [af1]);
   const iC1 = makeNode(["param"], "opponent", "answer", unitLabel, [qf1]);
-  const aA = makeNode(["result", "result"], "proponent", "answer");
-  const qA = makeNode(["result", "param"], "opponent", "question", unitLabel, [aA]);
-  const iA = makeNode(["result"], "proponent", "answer", unitLabel, [qA]);
+  const iA = makeNode(["result"], "proponent", "answer");
 
   const af2 = makeNode(["param", "result"], "opponent", "answer");
   const qf2 = makeNode(["param", "param"], "proponent", "question", unitLabel, [af2]);
   const iC2 = makeNode(["param"], "opponent", "answer", unitLabel, [qf2]);
-  const aB = makeNode(["result", "result"], "proponent", "answer");
-  const qB = makeNode(["result", "param"], "opponent", "question", unitLabel, [aB]);
-  const iB = makeNode(["result"], "proponent", "answer", unitLabel, [qB]);
-
-  // Prefix-closed partial strategies:
-  // sigma = { [], [iC], [iC, qf], [iC, qf, af], [iC, qf, af, iA], [iC, qf, af, iA, qA], [iC, qf, af, iA, qA, aA] }
-  // tau   = { [], [iC], [iC, qf], [iC, qf, af], [iC, qf, af, iB], [iC, qf, af, iB, qB] } (ends mid-turn on qB!)
-  const sigmaSeqs = [
-    [],
-    [move(iC1)],
-    [move(iC1), move(qf1, unitLabel, 0)],
-    [move(iC1), move(qf1, unitLabel, 0), move(af1, unitLabel, 1)],
-    [move(iC1), move(qf1, unitLabel, 0), move(af1, unitLabel, 1), move(iA)],
-    [move(iC1), move(qf1, unitLabel, 0), move(af1, unitLabel, 1), move(iA), move(qA, unitLabel, 3)],
-    [move(iC1), move(qf1, unitLabel, 0), move(af1, unitLabel, 1), move(iA), move(qA, unitLabel, 3), move(aA, unitLabel, 4)],
-  ];
-  const tauSeqs = [
-    [],
-    [move(iC2)],
-    [move(iC2), move(qf2, unitLabel, 0)],
-    [move(iC2), move(qf2, unitLabel, 0), move(af2, unitLabel, 1)],
-    [move(iC2), move(qf2, unitLabel, 0), move(af2, unitLabel, 1), move(iB)],
-    [move(iC2), move(qf2, unitLabel, 0), move(af2, unitLabel, 1), move(iB), move(qB, unitLabel, 3)],
-  ];
-
-  const res = pairSequences(
-    { contextArena: iC1, resultArena: iA, sequences: sigmaSeqs },
-    { contextArena: iC2, resultArena: iB, sequences: tauSeqs },
-  );
-
-  // Expected plays:
-  // Phase 1 (4): [], [iC], [iC, qf], [iC, qf, af]
-  // Phase 2 (2): [iC, qf, af, qf], [iC, qf, af, qf, af]
-  // Phase 3 (5):
-  //   (iA, iB) -> [..., <iA,iB>]
-  //   (iA, iB qB) -> [..., <iA,iB>, qB]
-  //   (iA qA, iB) -> [..., <iA,iB>, qA]
-  //   (iA qA, iB qB) -> [] (both have incomplete tails!)
-  //   (iA qA aA, iB) -> [..., <iA,iB>, qA, aA]
-  //   (iA qA aA, iB qB) -> [..., <iA,iB>, qA, aA, qB] (incomplete tail qB MUST stay at end!)
-  // Total = 4 + 2 + 5 = 11 plays, zero duplicates!
-  assert.equal(res.sequences.length, 11);
-
-  for (const seq of res.sequences) {
-    if (seq.length > 0) {
-      assert.ok(initLegalityState(seq));
-    }
-  }
-
-  // Verify the (iA qA aA, iB qB) play puts qB at the very end
-  const longest = res.sequences.find(s => s.length === 9);
-  assert.ok(longest);
-  assert.deepEqual(longest[6].node.path, ["result", "left", "param"]);
-  assert.deepEqual(longest[7].node.path, ["result", "left", "result"]);
-  assert.deepEqual(longest[8].node.path, ["result", "right", "param"]);
-  assert.equal(longest[8].back_edge, 5);
-});
-
-test("Phase 1 emits plays even when right strategy is empty", () => {
-  const iC1 = makeNode(["param"], "opponent", "answer");
-  const iA = makeNode(["result"], "proponent", "answer");
-  const iC2 = makeNode(["param"], "opponent", "answer");
   const iB = makeNode(["result"], "proponent", "answer");
 
-  const res = pairSequences(
-    { contextArena: iC1, resultArena: iA, sequences: [[], [move(iC1)]] },
-    { contextArena: iC2, resultArena: iB, sequences: [] },
-  );
+  const first = {
+    contextArena: iC1,
+    resultArena: iA,
+    respond(oddPlay) {
+      if (oddPlay.length === 1) return move(qf1, unitLabel, 0);
+      return move(iA);
+    },
+  };
+  const emptyRight = {
+    contextArena: iC2,
+    resultArena: iB,
+    respond: () => undefined,
+  };
 
-  assert.equal(res.sequences.length, 2);
+  const res = strategyToSequences(pairStrategy(first, emptyRight));
+  assert.deepEqual(res.sequences.map(s => s.length), [2]);
+  assert.ok(initLegalityState(res.sequences[0]));
+});
+
+test("evalStrategy supports repeated higher-order calls to its argument", () => {
+  const ev = evalStrategyFromTypes(parseType("nat -> nat"), parseType("nat"));
+  const iC = ev.contextArena;
+  const paramNode = iC.children.find(c => c.path.join(".") === "param.left.param");
+  const argCall = paramNode.children.find(c => c.path.join(".") === "param.left.param.param");
+  const fnRet = paramNode.children.find(c => c.path.join(".") === "param.left.result");
+  const rightCall = iC.children.find(c => c.path.join(".") === "param.right.param");
+  const rightRet = rightCall.children[0];
+
+  const play = [move(iC, pair(unitLabel, unitLabel))];
+  play.push(ev.respond(play)); // 1: param.left.param(*)
+  play.push(move(argCall, lit(3), 1)); // 2: fn calls arg(3)
+  play.push(ev.respond(play)); // 3: param.right.param(3)
+  play.push(move(rightRet, lit(10), 3)); // 4: arg returns 10
+  play.push(ev.respond(play)); // 5: param.left.param.result(10)
+  play.push(move(argCall, lit(7), 1)); // 6: fn calls arg(7)
+  play.push(ev.respond(play)); // 7: param.right.param(7)
+  play.push(move(rightRet, lit(20), 7)); // 8: arg returns 20
+  play.push(ev.respond(play)); // 9: param.left.param.result(20)
+  play.push(move(fnRet, lit(30), 1)); // 10: fn returns 30
+  play.push(ev.respond(play)); // 11: result(30)
+
+  assert.ok(initLegalityState(play));
+  assert.deepEqual(play.map(m => m.back_edge), [undefined, 0, 1, 0, 3, 2, 1, 0, 7, 6, 1, undefined]);
+  assert.deepEqual(play[3].label, lit(3));
+  assert.deepEqual(play[5].label, lit(10));
+  assert.deepEqual(play[7].label, lit(7));
+  assert.deepEqual(play[9].label, lit(20));
+  assert.deepEqual(play[11].label, lit(30));
+});
+
+test("composeStrategy hides repeated internal B interactions and is associative", () => {
+  const idNat = strategyFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(String.raw`|- \x: nat. x`)));
+  const doubleApp = strategyFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment("f: nat -> nat |- f (f 0)")));
+  const seqs = strategyToSequences(composeStrategy(idNat, doubleApp)).sequences;
+  assert.equal(seqs.length, 1);
+  assert.ok(initLegalityState(seqs[0]));
+  assert.deepEqual(seqs[0].map(m => m.label), [unitLabel, lit(0)]);
+  assert.deepEqual(seqs[0].map(m => m.back_edge), [undefined, undefined]);
+
+  const ho1 = strategyFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment("f: (unit -> unit) -> nat |- f")));
+  const ho2 = strategyFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment("g: (unit -> unit) -> nat |- g")));
+  const ho3 = strategyFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment("h: (unit -> unit) -> nat |- h")));
+  const lhs = strategyToSequences(composeStrategy(composeStrategy(ho1, ho2), ho3)).sequences;
+  const rhs = strategyToSequences(composeStrategy(ho1, composeStrategy(ho2, ho3))).sequences;
+  const key = seq => JSON.stringify(seq.map(m => [m.node.path, m.back_edge ?? null]));
+  assert.deepEqual(lhs.map(key).sort(), rhs.map(key).sort());
 });

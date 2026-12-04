@@ -20,7 +20,7 @@ registerHooks({
 
 const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
 const { arenaFromType, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, typeToStringParts, unitLabel } = await import("../dist/arena.js");
-const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, maximalSequences, sequencesFromTerm, solveConstraints, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
+const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, maximalSequences, sequencesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
   const { arenaString, arenaTree } = arenaToStringAndTree(arenaFromType(parseType(source)));
@@ -268,46 +268,6 @@ test("enumerates interleavings for a typed term's context and result arenas", ()
 
   assert.ok(sequences.length > 1);
   assert.ok(sequences.every(sequence => sequence[0].node === contextArenaTree));
-});
-
-test("solves transitive variable constraints toward the left representative", () => {
-  const firstEquality = { kind: "var", k: [0, 1] };
-  const secondEquality = { kind: "var", k: [1, 2] };
-  const representative = { kind: "natVar", index: 0 };
-  const expected = new Map([[0, representative], [1, representative], [2, representative]]);
-
-  assert.deepEqual(solveConstraints([]), new Map());
-  assert.deepEqual(solveConstraints([firstEquality, secondEquality]), expected);
-  assert.deepEqual(solveConstraints([secondEquality, firstEquality]), expected);
-});
-
-test("keeps the first representative for cyclic constraints", () => {
-  for (const [first, second] of [[0, 1], [1, 0]]) {
-    const representative = { kind: "natVar", index: first };
-    assert.deepEqual(solveConstraints([
-      { kind: "var", k: [first, second] },
-      { kind: "var", k: [second, first] },
-    ]), new Map([[first, representative], [second, representative]]));
-  }
-});
-
-test("propagates literal constraints across merged variables", () => {
-  const literal = { kind: "literal", value: 0 };
-  assert.deepEqual(solveConstraints([
-    { kind: "value", k: [2, 0] },
-    { kind: "var", k: [0, 1] },
-    { kind: "var", k: [1, 2] },
-    { kind: "value", k: [0, 0] },
-    { kind: "value", k: [3, 5] },
-  ]), new Map([[0, literal], [1, literal], [2, literal], [3, { kind: "literal", value: 5 }]]));
-});
-
-test("rejects conflicting literal constraints after merging variables", () => {
-  assert.equal(solveConstraints([
-    { kind: "value", k: [0, 0] },
-    { kind: "value", k: [1, 1] },
-    { kind: "var", k: [0, 1] },
-  ]), undefined);
 });
 
 test("uses exact type source text and preserves its arena paths", () => {
