@@ -19,8 +19,8 @@ registerHooks({
 });
 
 const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
-const { arenaFromType, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, typeToStringParts, unitLabel } = await import("../dist/arena.js");
-const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, maximalSequences, sequencesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
+const { arenaFromType, arenaRegionPath, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, layoutArena, typeToStringParts, unitLabel, visConfig } = await import("../dist/arena.js");
+const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, layoutStrategySequenceTrees, layoutStrategyTrees, maximalSequences, sequenceToStrategyTrees, sequencesFromTerm, strategyFromTerm, strategyTreesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
   const { arenaString, arenaTree } = arenaToStringAndTree(arenaFromType(parseType(source)));
@@ -562,4 +562,612 @@ test("parses lambdas and parentheses", () => {
 test("reports invalid syntax", () => {
   assert.throws(() => parseTerm("1 +"), SyntaxError);
   assert.throws(() => parseType("nat ->"), SyntaxError);
+});
+
+test("deaggregates literal results while keeping the unplayed aggregate arena node", () => {
+  const trees = strategyTreesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment("|- 5")));
+  assert.equal(trees.length, 1);
+  const [{ contextTrees, resultTrees }] = trees;
+
+  assert.equal(contextTrees.length, 1);
+  assert.equal(contextTrees[0].sequenceIndex, 0);
+  assert.equal(contextTrees[0].aggregate, undefined);
+
+  assert.equal(resultTrees.length, 2);
+  const [played, remainder] = resultTrees;
+  assert.deepEqual(played.label, { kind: "literal", value: 5 });
+  assert.equal(played.sequenceIndex, 1);
+  assert.equal(played.backEdge, undefined);
+  assert.equal(played.aggregate, undefined);
+  assert.equal(played.deaggregated, true);
+
+  assert.equal(remainder.label.kind, "natVar");
+  assert.equal(remainder.sequenceIndex, undefined);
+  assert.equal(remainder.backEdge, undefined);
+  assert.equal(remainder.aggregate, true);
+});
+
+test("deaggregates interior concrete and copied moves with fresh unplayed variable subscripts", () => {
+  const trees = strategyTreesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(String.raw`|- \f: nat -> nat. f 2`)));
+  assert.equal(trees.length, 1);
+  const [{ resultTrees }] = trees;
+
+  assert.equal(resultTrees.length, 1);
+  const rootParam = resultTrees[0].children[0];
+  assert.equal(rootParam.sequenceIndex, 2);
+  assert.equal(rootParam.backEdge, 1);
+  // [playedCall(2), unplayedCall, playedReturn(n), unplayedReturn]
+  assert.equal(rootParam.children.length, 4);
+
+  const [playedCall, unplayedCall, playedReturn, unplayedReturn] = rootParam.children;
+  assert.deepEqual(playedCall.label, { kind: "literal", value: 2 });
+  assert.equal(playedCall.sequenceIndex, 3);
+  assert.equal(playedCall.backEdge, 2);
+  assert.equal(playedCall.aggregate, undefined);
+  assert.equal(playedCall.deaggregated, true);
+  assert.equal(playedCall.boundVars, undefined);
+
+  // Original occurrence of f's return variable stays aggregate
+  const callResult = playedCall.children[0];
+  assert.equal(callResult.sequenceIndex, 4);
+  assert.equal(callResult.backEdge, 3);
+  assert.equal(callResult.aggregate, true);
+  assert.equal(callResult.deaggregated, undefined);
+  assert.equal(callResult.boundVars, undefined);
+
+  // Copied return is non-aggregate, deaggregated, and bound to move 4
+  assert.deepEqual(playedReturn.label, callResult.label);
+  assert.equal(playedReturn.sequenceIndex, 5);
+  assert.equal(playedReturn.backEdge, 2);
+  assert.equal(playedReturn.aggregate, undefined);
+  assert.equal(playedReturn.deaggregated, true);
+  assert.deepEqual(playedReturn.boundVars, new Map([[callResult.label.index, 4]]));
+
+  assert.equal(unplayedCall.sequenceIndex, undefined);
+  assert.equal(unplayedCall.aggregate, true);
+  assert.equal(unplayedCall.children[0].sequenceIndex, undefined);
+  assert.notEqual(unplayedCall.children[0].label.index, callResult.label.index);
+
+  assert.equal(unplayedReturn.sequenceIndex, undefined);
+  assert.equal(unplayedReturn.aggregate, true);
+  assert.notEqual(unplayedReturn.label.index, callResult.label.index);
+});
+
+test("marks only original variable occurrences as aggregate and deaggregates copied occurrences", () => {
+  for (const source of ["x: nat |- x", "x: nat x unit |- x", "x: nat, y: nat |- x"]) {
+    const trees = strategyTreesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(source)));
+    assert.equal(trees.length, 1, source);
+    const [{ contextTrees, resultTrees }] = trees;
+
+    // Context root introduces free variables -> aggregate, no remainder
+    assert.equal(contextTrees.length, 1, source);
+    assert.equal(contextTrees[0].sequenceIndex, 0, source);
+    assert.equal(contextTrees[0].aggregate, true, source);
+    assert.equal(contextTrees[0].deaggregated, undefined, source);
+    assert.equal(contextTrees[0].boundVars, undefined, source);
+
+    // Copied result is non-aggregate and deaggregated beside an unplayed remainder
+    assert.equal(resultTrees.length, 2, source);
+    const [copiedResult, unplayedRemainder] = resultTrees;
+    assert.equal(copiedResult.sequenceIndex, 1, source);
+    assert.equal(copiedResult.aggregate, undefined, source);
+    assert.equal(copiedResult.deaggregated, true, source);
+    assert.ok(copiedResult.boundVars && copiedResult.boundVars.size === 1, source);
+    for (const binder of copiedResult.boundVars.values()) {
+      assert.equal(binder, 0, source);
+    }
+
+    assert.equal(unplayedRemainder.sequenceIndex, undefined, source);
+    assert.equal(unplayedRemainder.aggregate, true, source);
+  }
+});
+
+test("repeats arena subtrees when a sequence invokes the same node multiple times", () => {
+  const trees = strategyTreesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment("f: nat -> nat |- f (f 0)")));
+  assert.equal(trees.length, 1);
+  const [{ contextTrees, resultTrees }] = trees;
+
+  assert.equal(contextTrees.length, 1);
+  const ctxRoot = contextTrees[0];
+  assert.equal(ctxRoot.sequenceIndex, 0);
+  // First call (0) + remainder, then second copied call (n_1) + remainder
+  assert.equal(ctxRoot.children.length, 4);
+
+  const [call1, unplayed1, call2, unplayed2] = ctxRoot.children;
+  assert.deepEqual(call1.label, { kind: "literal", value: 0 });
+  assert.equal(call1.sequenceIndex, 1);
+  assert.equal(call1.backEdge, 0);
+  assert.equal(call1.aggregate, undefined);
+  assert.equal(call1.deaggregated, true);
+  assert.equal(call1.children[0].sequenceIndex, 2);
+  assert.equal(call1.children[0].backEdge, 1);
+  assert.equal(call1.children[0].aggregate, true);
+  assert.equal(call1.children[0].boundVars, undefined);
+
+  assert.equal(unplayed1.sequenceIndex, undefined);
+  assert.equal(unplayed1.aggregate, true);
+
+  // Second call copies call1's return -> non-aggregate, deaggregated, bound to move 2
+  assert.deepEqual(call2.label, call1.children[0].label);
+  assert.equal(call2.sequenceIndex, 3);
+  assert.equal(call2.backEdge, 0);
+  assert.equal(call2.aggregate, undefined);
+  assert.equal(call2.deaggregated, true);
+  assert.deepEqual(call2.boundVars, new Map([[call1.children[0].label.index, 2]]));
+  assert.equal(call2.children[0].sequenceIndex, 4);
+  assert.equal(call2.children[0].backEdge, 3);
+  assert.equal(call2.children[0].aggregate, true);
+  assert.equal(call2.children[0].boundVars, undefined);
+
+  assert.equal(unplayed2.sequenceIndex, undefined);
+  assert.equal(unplayed2.aggregate, true);
+
+  assert.notEqual(unplayed1.children[0].label.index, call1.children[0].label.index);
+  assert.notEqual(unplayed1.children[0].label.index, call2.children[0].label.index);
+  assert.notEqual(unplayed2.children[0].label.index, call2.children[0].label.index);
+
+  // Final result copies call2's return -> non-aggregate, deaggregated + remainder
+  assert.equal(resultTrees.length, 2);
+  const [playedResult, unplayedResult] = resultTrees;
+  assert.equal(playedResult.sequenceIndex, 5);
+  assert.deepEqual(playedResult.label, call2.children[0].label);
+  assert.equal(playedResult.aggregate, undefined);
+  assert.equal(playedResult.deaggregated, true);
+  assert.deepEqual(playedResult.boundVars, new Map([[call2.children[0].label.index, 4]]));
+  assert.equal(unplayedResult.sequenceIndex, undefined);
+  assert.equal(unplayedResult.aggregate, true);
+});
+
+test("repeats lambda call subtrees when a lambda is called multiple times in one sequence", () => {
+  const strat = strategyFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment(String.raw`|- \x: nat. x`)));
+  const rootParam = strat.resultArena.children[0];
+  const play = [{ label: strat.contextArena.label, node: strat.contextArena }];
+  play.push(strat.respond(play)); // 1: result(*)
+  play.push({ label: { kind: "literal", value: 3 }, node: rootParam, back_edge: 1 }); // 2
+  play.push(strat.respond(play)); // 3: result.result(3)
+  play.push({ label: { kind: "literal", value: 7 }, node: rootParam, back_edge: 1 }); // 4
+  play.push(strat.respond(play)); // 5: result.result(7)
+
+  const { resultTrees } = sequenceToStrategyTrees(play, strat.contextArena, strat.resultArena);
+  assert.equal(resultTrees.length, 1);
+  // Two played concrete calls (3 and 7), each paired with its unplayed aggregate remainder under result(*)
+  assert.equal(resultTrees[0].children.length, 4);
+  const [call1, unplayed1, call2, unplayed2] = resultTrees[0].children;
+  assert.deepEqual(call1.label, { kind: "literal", value: 3 });
+  assert.equal(call1.sequenceIndex, 2);
+  assert.equal(call1.backEdge, 1);
+  assert.deepEqual(call1.children[0].label, { kind: "literal", value: 3 });
+  assert.equal(call1.children[0].sequenceIndex, 3);
+  assert.equal(call1.children[0].backEdge, 2);
+  assert.equal(call1.children[1].sequenceIndex, undefined); // unplayed Nat return remainder
+
+  assert.equal(unplayed1.sequenceIndex, undefined);
+  assert.equal(unplayed1.aggregate, true);
+
+  assert.deepEqual(call2.label, { kind: "literal", value: 7 });
+  assert.equal(call2.sequenceIndex, 4);
+  assert.equal(call2.backEdge, 1);
+  assert.deepEqual(call2.children[0].label, { kind: "literal", value: 7 });
+  assert.equal(call2.children[0].sequenceIndex, 5);
+  assert.equal(call2.children[0].backEdge, 4);
+
+  assert.equal(unplayed2.sequenceIndex, undefined);
+  assert.equal(unplayed2.aggregate, true);
+});
+
+test("preserves unplayed higher-order arena branches in strategy trees", () => {
+  const trees = strategyTreesFromTerm(typingJudgmentToTypedTerm(parseTypingJudgment("f: (unit -> unit) -> nat |- f")));
+  assert.equal(trees.length, 2);
+  const noCallback = trees.find(entry => entry.sequence.length === 6);
+  assert.ok(noCallback);
+
+  const ctxParamCall = noCallback.contextTrees[0].children[0];
+  assert.equal(ctxParamCall.sequenceIndex, 3);
+  assert.equal(ctxParamCall.children.length, 2);
+  // Unplayed callback subtree + played return
+  assert.equal(ctxParamCall.children[0].sequenceIndex, undefined);
+  assert.equal(ctxParamCall.children[0].children[0].sequenceIndex, undefined);
+  assert.equal(ctxParamCall.children[1].sequenceIndex, 4);
+  assert.equal(ctxParamCall.children[1].backEdge, 3);
+});
+
+test("lays out context and result strategy trees with strictly one played node per vertical row", () => {
+  assert.equal(visConfig.nodeRadius, 27);
+  assert.equal(visConfig.unplayedNodeRadius, 20);
+  assert.equal(visConfig.orderStep, 78);
+
+  for (const source of [
+    "|- 5",
+    String.raw`|- \f: nat -> nat. f 2`,
+    "f: nat -> nat |- f (f 0)",
+    "f: (unit -> unit) -> nat |- f",
+  ]) {
+    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(source));
+    const [from, to] = arenaStrings(typedTerm);
+    const paths = indexArenaStringPaths([...from, ...to]);
+    const trees = strategyTreesFromTerm(typedTerm);
+
+    for (const entry of trees) {
+      const panel = layoutStrategySequenceTrees(entry, paths);
+      const played = panel.nodes
+        .filter(node => node.data.sequenceIndex !== undefined)
+        .sort((a, b) => a.data.sequenceIndex - b.data.sequenceIndex);
+
+      assert.equal(played.length, entry.sequence.length, source);
+      // Strictly one played node per vertical row across both trees, with zero vertical overlap
+      // (both node shapes and background regions stay in disjoint horizontal bands)
+      const ySet = new Set();
+      assert.equal(played[0].y, 0, source);
+      ySet.add(played[0].y);
+      for (let i = 1; i < played.length; i++) {
+        assert.equal(played[i].data.sequenceIndex, i, source);
+        assert.ok(played[i].y >= played[i - 1].y + visConfig.orderStep, `Expected strict vertical order in ${source}`);
+        assert.ok(
+          played[i].y - visConfig.nodeRadius >= played[i - 1].y + visConfig.nodeRadius + visConfig.regionMinGap,
+          `Expected non-overlapping played node rows in ${source}`,
+        );
+        assert.ok(!ySet.has(played[i].y), `Duplicate played row in ${source}`);
+        ySet.add(played[i].y);
+      }
+
+      // Regions on distinct rows also occupy strictly disjoint horizontal bands
+      for (let i = 0; i < panel.regions.length; i++) {
+        for (let j = i + 1; j < panel.regions.length; j++) {
+          const a = panel.regions[i];
+          const b = panel.regions[j];
+          const aCenterY = a.y + a.height / 2;
+          const bCenterY = b.y + b.height / 2;
+          if (Math.abs(aCenterY - bCenterY) < 1) continue;
+          const upper = aCenterY < bCenterY ? a : b;
+          const lower = aCenterY < bCenterY ? b : a;
+          const upperBottom = upper.y + upper.height + 1;
+          const lowerTop = lower.y - visConfig.regionTopPeak;
+          assert.ok(
+            lowerTop - upperBottom >= visConfig.regionMinGap - 0.5,
+            `Expected disjoint region rows in ${source}: upperBottom=${upperBottom}, lowerTop=${lowerTop}`,
+          );
+        }
+      }
+
+      // Context and result trees stay horizontally separated
+      const halfWidth = node =>
+        (node.data.sequenceIndex === undefined ? visConfig.unplayedNodeRadius : visConfig.nodeRadius) +
+        (visConfig.regionPadding - visConfig.nodeRadius) +
+        visConfig.regionBottomOutset;
+      const maxContextRight = Math.max(...panel.nodes.filter(n => n.side === "context").map(n => n.x + halfWidth(n)));
+      const minResultLeft = Math.min(...panel.nodes.filter(n => n.side === "result").map(n => n.x - halfWidth(n)));
+      assert.ok(minResultLeft - maxContextRight >= visConfig.treeGap - 1, source);
+
+      // Every back edge points strictly upward; every unplayed forward edge points strictly downward
+      for (const edge of panel.backEdges) {
+        assert.ok(edge.source.y > edge.target.y, `Expected upward back edge in ${source}`);
+      }
+      for (const edge of panel.unplayedEdges) {
+        assert.ok(edge.source.y < edge.target.y, `Expected downward unplayed edge in ${source}`);
+      }
+      if (source !== "|- 5") {
+        // Non-trivial examples with unplayed interior subtrees retain their forward arena edges
+        const hasUnplayedChild = panel.nodes.some(n => n.data.sequenceIndex === undefined && n.data.path.length > 1);
+        if (hasUnplayedChild) {
+          assert.ok(panel.unplayedEdges.length > 0, `Expected unplayed arena edges in ${source}`);
+        }
+      }
+    }
+  }
+});
+
+test("shares background regions across same-level arena nodes and renders rounded triangular paths", () => {
+  // In `|- 5`, the deaggregated `5` and unplayed `n` in Nat share one single result region
+  {
+    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("|- 5"));
+    const [from, to] = arenaStrings(typedTerm);
+    const paths = indexArenaStringPaths([...from, ...to]);
+    const [entry] = strategyTreesFromTerm(typedTerm);
+    const panel = layoutStrategySequenceTrees(entry, paths);
+    const resultRegions = panel.regions.filter(r => r.path.join("/") === "result");
+    assert.equal(resultRegions.length, 1);
+    const resultNodes = panel.nodes.filter(n => n.side === "result");
+    assert.equal(resultNodes.length, 2);
+    for (const node of resultNodes) {
+      assert.ok(node.x >= resultRegions[0].x && node.x <= resultRegions[0].x + resultRegions[0].width);
+      assert.ok(node.y >= resultRegions[0].y && node.y <= resultRegions[0].y + resultRegions[0].height);
+    }
+  }
+
+  // In `|- \f: nat -> nat. f 2`, `2` + unplayed `n` share one region, and their result children share one region
+  {
+    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(String.raw`|- \f: nat -> nat. f 2`));
+    const [from, to] = arenaStrings(typedTerm);
+    const paths = indexArenaStringPaths([...from, ...to]);
+    const [entry] = strategyTreesFromTerm(typedTerm);
+    const panel = layoutStrategySequenceTrees(entry, paths);
+    assert.equal(panel.regions.filter(r => r.path.join("/") === "result/param/param").length, 1);
+    assert.equal(panel.regions.filter(r => r.path.join("/") === "result/param/result").length, 1);
+    assert.equal(panel.regions.filter(r => r.path.join("/") === "result/result").length, 1);
+  }
+
+  // Rounded triangular SVG path uses quadratic curves and closes cleanly
+  const path = arenaRegionPath({ x: 0, y: 0, width: 76, height: 76 });
+  assert.ok(path.startsWith("M") && path.endsWith("Z"));
+  assert.equal((path.match(/Q/g) ?? []).length, 5);
+});
+
+test("places smaller unplayed nodes closer to played nodes using radius-aware separation", () => {
+  const expectedPairDist = visConfig.nodeRadius + visConfig.unplayedNodeRadius + visConfig.unplayedPairGap;
+  assert.ok(expectedPairDist < visConfig.nodeSizeX);
+
+  // `|- 5`: played `5` and unplayed `n` sit `expectedPairDist` apart on the same row
+  {
+    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("|- 5"));
+    const [from, to] = arenaStrings(typedTerm);
+    const paths = indexArenaStringPaths([...from, ...to]);
+    const [entry] = strategyTreesFromTerm(typedTerm);
+    const panel = layoutStrategySequenceTrees(entry, paths);
+    const [played, unplayed] = panel.nodes.filter(n => n.side === "result");
+    assert.equal(played.y, unplayed.y);
+    assert.ok(Math.abs((unplayed.x - played.x) - expectedPairDist) < 1e-6);
+  }
+
+  // `|- \f: nat -> nat. f 2`: played call `2` + unplayed `n` AND played return + unplayed `n` both sit `expectedPairDist` apart
+  {
+    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(String.raw`|- \f: nat -> nat. f 2`));
+    const [from, to] = arenaStrings(typedTerm);
+    const paths = indexArenaStringPaths([...from, ...to]);
+    const [entry] = strategyTreesFromTerm(typedTerm);
+    const panel = layoutStrategySequenceTrees(entry, paths);
+    const calls = panel.nodes.filter(n => n.data.path.join("/") === "result/param/param").sort((a, b) => a.x - b.x);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].y, calls[1].y);
+    assert.ok(Math.abs((calls[1].x - calls[0].x) - expectedPairDist) < 1e-6);
+
+    const returns = panel.nodes.filter(n => n.data.path.join("/") === "result/result").sort((a, b) => a.x - b.x);
+    assert.equal(returns.length, 2);
+    assert.equal(returns[0].y, returns[1].y);
+    assert.ok(Math.abs((returns[1].x - returns[0].x) - expectedPairDist) < 1e-6);
+  }
+});
+
+test("keeps distinct strategy background regions strictly separated without touching", () => {
+  const { regionBottomOutset, regionTopPeak } = visConfig;
+  const bounds = region => ({
+    left: region.x - regionBottomOutset,
+    right: region.x + region.width + regionBottomOutset,
+    top: region.y - regionTopPeak,
+    bottom: region.y + region.height + 1,
+  });
+
+  for (const source of [
+    "|- 5",
+    "x: nat |- x",
+    String.raw`|- \f: nat -> nat. f 2`,
+    "f: nat -> nat |- f (f 0)",
+    "f: (unit -> unit) -> nat |- f",
+    "x: (nat -> nat) x (unit -> unit) |- x",
+  ]) {
+    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(source));
+    const [from, to] = arenaStrings(typedTerm);
+    const paths = indexArenaStringPaths([...from, ...to]);
+    for (const entry of strategyTreesFromTerm(typedTerm)) {
+      const panel = layoutStrategySequenceTrees(entry, paths);
+      for (let i = 0; i < panel.regions.length; i++) {
+        for (let j = i + 1; j < panel.regions.length; j++) {
+          const a = bounds(panel.regions[i]);
+          const b = bounds(panel.regions[j]);
+          const hGap = Math.max(a.left - b.right, b.left - a.right);
+          const vGap = Math.max(a.top - b.bottom, b.top - a.bottom);
+          assert.ok(
+            hGap >= 0 || vGap >= 0,
+            `Regions ${panel.regions[i].path.join(".")} and ${panel.regions[j].path.join(".")} overlap in ${source} (hGap=${hGap}, vGap=${vGap})`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("aligns per-sequence arena syntax header tokens directly above each arena component's nodes", () => {
+  for (const [source, expectedHeader] of [
+    ["|- 5", "1\u2192Nat"],
+    [String.raw`|- \f: nat -> nat. f 2`, "1\u2192((Nat\u21D2Nat)\u21D2Nat)"],
+    ["f: nat -> nat |- f (f 0)", "(Nat\u21D2Nat)\u2192Nat"],
+    ["f: (unit -> unit) -> nat |- f", "((1\u21D21)\u21D2Nat)\u2192((1\u21D21)\u21D2Nat)"],
+    ["f: nat -> nat, x: nat |- f x", "((Nat\u21D2Nat)\u2297Nat)\u2192Nat"],
+    ["x: (nat -> nat) x (unit -> unit) |- x", "((Nat\u21D2Nat)\u2297(1\u21D21))\u2192((Nat\u21D2Nat)\u2297(1\u21D21))"],
+  ]) {
+    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(source));
+    const [from, to] = arenaStrings(typedTerm);
+    const paths = indexArenaStringPaths([...from, ...to]);
+
+    for (const entry of strategyTreesFromTerm(typedTerm)) {
+      const panel = layoutStrategySequenceTrees(entry, paths);
+      assert.equal(panel.headerTokens.map(t => t.text).join(""), expectedHeader, source);
+
+      // Header tokens are strictly non-overlapping left to right
+      for (let i = 0; i < panel.headerTokens.length - 1; i++) {
+        const left = panel.headerTokens[i];
+        const right = panel.headerTokens[i + 1];
+        assert.ok(
+          right.x - right.width / 2 >= left.x + left.width / 2 - 0.5,
+          `Header tokens "${left.text}" and "${right.text}" overlap in ${source}`,
+        );
+      }
+
+      // Every colored arena token sits centered over the horizontal span of regions sharing its path
+      for (const token of panel.headerTokens) {
+        if (!token.path) continue;
+        const matchingRegions = panel.regions.filter(r => r.path.join("/") === token.path.join("/"));
+        for (const region of matchingRegions) {
+          const regionCenter = region.x + region.width / 2;
+          assert.ok(
+            Math.abs(token.x - regionCenter) < 1e-6,
+            `Header token "${token.text}" (${token.path.join(".")}) at x=${token.x} not aligned with region center ${regionCenter} in ${source}`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("routes blocked strategy edges via waypoints rendered with D3 curveBasis", () => {
+  const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("f: nat -> nat |- f (f 0)"));
+  const [from, to] = arenaStrings(typedTerm);
+  const paths = indexArenaStringPaths([...from, ...to]);
+  const [entry] = strategyTreesFromTerm(typedTerm);
+  const panel = layoutStrategySequenceTrees(entry, paths);
+
+  const straightEdges = panel.edges.filter(edge => !edge.curved);
+  assert.ok(straightEdges.length > 0);
+  for (const edge of straightEdges) {
+    assert.equal(edge.points.length, 2);
+    assert.ok(edge.d.startsWith("M") && edge.d.includes("L") && !edge.d.includes("C"));
+  }
+
+  const curvedEdges = panel.edges.filter(edge => edge.curved);
+  assert.ok(curvedEdges.length > 0);
+  for (const edge of curvedEdges) {
+    assert.ok(edge.points.length >= 3, `Expected >= 3 waypoints, got ${edge.points.length}`);
+    assert.ok(edge.d.includes("C"), `Expected D3 curveBasis cubic Bézier path, got ${edge.d}`);
+    assert.ok(!edge.d.includes("Q"), `Did not expect quadratic curve, got ${edge.d}`);
+    assert.ok(edge.minX >= panel.minX && edge.maxX <= panel.maxX);
+  }
+});
+
+test("lays out arena graphs in aligned component columns under an arena syntax title", () => {
+  const cases = [
+    "nat",
+    "nat x unit",
+    "(nat x unit) -> nat",
+    "nat -> nat -> nat",
+    "(nat -> nat) -> nat",
+    "(nat -> nat) -> (nat -> nat)",
+    "(nat -> nat) x nat",
+    "nat x (nat -> nat)",
+    "(nat -> nat) x (nat -> nat)",
+  ];
+
+  for (const source of cases) {
+    const arena = arenaFromType(parseType(source));
+    const { arenaString, arenaTree } = arenaToStringAndTree(arena);
+    const paths = indexArenaStringPaths(arenaString);
+    const layout = layoutArena(arena, arenaTree, paths);
+
+    // Header text matches the exact arena syntax string
+    const expectedHeader = arenaString.map(piece => piece.string).join("");
+    assert.equal(layout.headerTokens.map(t => t.text).join(""), expectedHeader, source);
+
+    // Header tokens stay strictly ordered and never overlap horizontally
+    for (let i = 0; i < layout.headerTokens.length - 1; i++) {
+      const left = layout.headerTokens[i];
+      const right = layout.headerTokens[i + 1];
+      assert.ok(
+        left.x + left.width / 2 <= right.x - right.width / 2 + 1e-6,
+        `Header tokens "${left.text}" and "${right.text}" overlap in ${source}`,
+      );
+    }
+
+    // Every colored token aligns with the center of any matching region and node
+    for (const token of layout.headerTokens) {
+      if (!token.path) continue;
+      for (const region of layout.regions) {
+        if (region.path.join("/") === token.path.join("/")) {
+          const regionCenter = region.x + region.width / 2;
+          assert.ok(
+            Math.abs(token.x - regionCenter) < 1e-6,
+            `Header token "${token.text}" (${token.path.join(".")}) at x=${token.x} not aligned with region center ${regionCenter} in ${source}`,
+          );
+        }
+      }
+      for (const node of layout.nodes) {
+        if (node.data.path.join("/") === token.path.join("/")) {
+          assert.ok(
+            Math.abs(token.x - node.x) < 1e-6,
+            `Node at ${node.data.path.join(".")} (x=${node.x}) not aligned with header token "${token.text}" (x=${token.x}) in ${source}`,
+          );
+        }
+      }
+    }
+
+    // Function `*` nodes sit directly beneath an `⇒` operator token
+    const arrowXs = layout.headerTokens.filter(t => t.text === "\u21D2").map(t => t.x);
+    for (const node of layout.nodes) {
+      if (node.data.label.kind === "unit" && !paths.getId(node.data.path) && !paths.isProduct(node.data.path)) {
+        assert.ok(
+          arrowXs.some(ax => Math.abs(ax - node.x) < 1e-6),
+          `Function node at ${node.data.path.join(".")} (x=${node.x}) not aligned under an ⇒ token in ${source}`,
+        );
+      }
+    }
+
+    // Distinct background regions never overlap or touch
+    const { regionTopPeak, regionBottomOutset, regionMinGap } = visConfig;
+    for (let i = 0; i < layout.regions.length; i++) {
+      for (let j = i + 1; j < layout.regions.length; j++) {
+        const a = layout.regions[i];
+        const b = layout.regions[j];
+        const horizGap = Math.max(
+          (b.x - regionBottomOutset) - (a.x + a.width + regionBottomOutset),
+          (a.x - regionBottomOutset) - (b.x + b.width + regionBottomOutset),
+        );
+        const vertGap = Math.max(
+          (b.y - regionTopPeak) - (a.y + a.height + 1),
+          (a.y - regionTopPeak) - (b.y + b.height + 1),
+        );
+        assert.ok(
+          horizGap >= regionMinGap - 0.5 || vertGap >= regionMinGap - 0.5,
+          `Arena regions ${a.path.join(".")} and ${b.path.join(".")} touch/overlap in ${source}`,
+        );
+      }
+    }
+
+    // All routed edges stay within layout horizontal bounds
+    for (const edge of layout.edges) {
+      assert.ok(edge.points.length >= 2);
+      assert.ok(edge.minX >= layout.minX && edge.maxX <= layout.maxX, source);
+    }
+  }
+});
+
+test("stacks maximal strategy sequences vertically with each arena header separating panels", () => {
+  const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("f: (unit -> unit) -> nat |- f"));
+  const [from, to] = arenaStrings(typedTerm);
+  const paths = indexArenaStringPaths([...from, ...to]);
+  const sequenceTrees = strategyTreesFromTerm(typedTerm);
+  assert.ok(sequenceTrees.length >= 2);
+
+  const layout = layoutStrategyTrees(sequenceTrees, paths);
+  assert.equal(layout.panels.length, sequenceTrees.length);
+
+  for (let i = 0; i < layout.panels.length; i++) {
+    const panel = layout.panels[i];
+    // Every header token in this panel shares the panel's headerY and sits above its nodes
+    assert.ok(panel.headerTokens.length > 0);
+    for (const token of panel.headerTokens) {
+      assert.equal(token.y, panel.headerY);
+    }
+    const minNodeY = Math.min(...panel.nodes.map(node => node.y));
+    assert.ok(panel.headerY + visConfig.headerBoxHeight / 2 < minNodeY);
+
+    // One horizontal row divider separates every consecutive pair of rows without touching any node or region
+    const rowYs = [...new Set(panel.nodes.map(node => node.y))].sort((a, b) => a - b);
+    assert.equal(panel.rowDividers.length, rowYs.length - 1);
+    for (let r = 0; r < panel.rowDividers.length; r++) {
+      const divider = panel.rowDividers[r];
+      assert.ok(divider.x1 < divider.x2);
+      assert.ok(divider.y > rowYs[r] + visConfig.regionPadding + 1);
+      assert.ok(divider.y < rowYs[r + 1] - visConfig.regionPadding - visConfig.regionTopPeak);
+    }
+
+    if (i > 0) {
+      const prev = layout.panels[i - 1];
+      // Each subsequent sequence starts strictly below the previous sequence by sequenceGap
+      assert.equal(panel.topY, prev.bottomY + visConfig.sequenceGap);
+      assert.ok(panel.headerY > prev.bottomY);
+      // Panels are stacked in the same horizontal band rather than placed side by side
+      const prevMinX = Math.min(...prev.headerTokens.map(token => token.x - token.width / 2));
+      const prevMaxX = Math.max(...prev.headerTokens.map(token => token.x + token.width / 2));
+      const currMinX = Math.min(...panel.headerTokens.map(token => token.x - token.width / 2));
+      const currMaxX = Math.max(...panel.headerTokens.map(token => token.x + token.width / 2));
+      assert.ok(currMinX < prevMaxX && prevMinX < currMaxX);
+    }
+  }
 });

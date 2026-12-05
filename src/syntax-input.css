@@ -6,7 +6,7 @@
     flex: 1 1 240px;
     min-width: 0;
     background: Field;
-    font-size: 24px;
+    font-size: var(--syntax-font-size);
 }
 
 .syntax-field > input {
@@ -32,8 +32,8 @@
 }
 
 .arena-highlight {
-    padding: 0 2px;
-    border-radius: 3px;
+    padding: 0 var(--arena-highlight-padding-x);
+    border-radius: var(--arena-highlight-radius);
     box-decoration-break: clone;
     -webkit-box-decoration-break: clone;
 }

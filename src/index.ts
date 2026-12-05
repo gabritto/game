@@ -24,7 +24,7 @@ const renderArena = () => {
         syntax.append(renderSyntaxParts(arenaString, paths));
         const graphTitle = document.createElement("h2");
         graphTitle.textContent = "Arena graph";
-        container.replaceChildren(syntaxTitle, syntax, graphTitle, visArena(arenaTree, arenaString, paths));
+        container.replaceChildren(syntaxTitle, syntax, graphTitle, visArena(arena, arenaTree, arenaString, paths));
         const matchedText = type.sourceString ?? source;
         const start = source.indexOf(matchedText);
         typeHighlight.replaceChildren(

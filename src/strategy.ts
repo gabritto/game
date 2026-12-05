@@ -1,11 +1,17 @@
 import type { TermNode, TypeNode, TypingJudgment, ContextNode, FunctionType, ProductType } from "./parser.ts";
 import * as d3 from "d3";
 import {
-    type ArenaTree, type Arena, type ArenaPath, type ArenaString, type Label,
-    arenaFromType, arenaToTree, newVar, unitLabel, arenaToStringAndTree, getLabelParts, typeToStringParts,
+    type ArenaTree, type Arena, type ArenaPath, type ArenaString, type ArenaPathIndex, type Label,
+    type EdgePoint, type HeaderToken, type RoutedEdgeGeometry,
+    arenaEdgeLine, arenaFromType, arenaRegionPath, arenaToTree,
+    estimateHeaderTokenWidth, layoutArenaColumns, newVar, renderArenaHeaderTokens,
+    routeGraphEdge, shiftArenaBlock, unitLabel, arenaToStringAndTree,
+    getArenaBackgroundRegions, getArenaColorStops, getLabelParts, indexArenaStringPaths, typeToStringParts,
+    visConfig,
     type VarIndex,
     type TypeString,
 } from "./arena.ts";
+export type { EdgePoint, HeaderToken };
 import { assertNever } from "./utils.ts";
 
 
@@ -1829,14 +1835,1107 @@ function allInterleavingsWorker(
     return result;
 }
 
+// === Strategy Trees ===
+
+// A StrategyTree extends ArenaTree with per-occurrence play metadata so it can represent
+// deaggregated concrete or copied moves, repeated arena subtrees, unplayed arena context, and back edges,
+// while remaining directly compatible with D3 arena layout and background-region helpers.
+export type StrategyTree = Omit<ArenaTree, "children"> & {
+    children?: StrategyTree[];
+    sequenceIndex?: number; // 0-based index in the maximal sequence; undefined for unplayed arena context
+    backEdge?: number;      // Sequence index of the justifying move; undefined for roots & unplayed nodes
+    copyPath?: CopyPath;    // Copycat source path from the sequence move, if any
+    deaggregated?: true;    // True when a concrete or copied value was separated from an aggregate arena node
+    // Maps each copied (non-free) natVar in `label` to the `sequenceIndex` of its original occurrence.
+    boundVars?: ReadonlyMap<VarIndex, number>;
+};
+
+export type StrategySequenceTrees = {
+    sequence: Sequence;
+    fromArena: Arena;
+    toArena: Arena;
+    contextTrees: StrategyTree[];
+    resultTrees: StrategyTree[];
+};
+
+function sameArenaPath(first: ArenaPath, second: ArenaPath): boolean {
+    if (first.length !== second.length) return false;
+    for (let i = 0; i < first.length; i++) {
+        if (first[i] !== second[i]) return false;
+    }
+    return true;
+}
+
+// True iff `label` contains at least one free (non-copied) `natVar`.
+function hasFreeNat(label: Label, boundVars: ReadonlyMap<VarIndex, number>): boolean {
+    switch (label.kind) {
+        case "unit":
+        case "literal":
+            return false;
+        case "natVar":
+            return !boundVars.has(label.index);
+        case "pair":
+            return hasFreeNat(label.left, boundVars) || hasFreeNat(label.right, boundVars);
+        default:
+            return assertNever(label);
+    }
+}
+
+// True iff `playedLabel` selects a strictly more specific value than `arenaLabel` —
+// either a concrete literal (`5`) or a bound/copied variable (`n_0`) where the arena has a free `Nat`.
+function isMoreSpecific(
+    playedLabel: Label,
+    arenaLabel: Label,
+    boundVars: ReadonlyMap<VarIndex, number>,
+): boolean {
+    if (arenaLabel.kind === "natVar") {
+        return playedLabel.kind === "literal" ||
+            (playedLabel.kind === "natVar" && boundVars.has(playedLabel.index));
+    }
+    if (playedLabel.kind === "pair" && arenaLabel.kind === "pair") {
+        return isMoreSpecific(playedLabel.left, arenaLabel.left, boundVars) ||
+            isMoreSpecific(playedLabel.right, arenaLabel.right, boundVars);
+    }
+    return false;
+}
+
+function collectLabelVars(label: Label, vars: Set<VarIndex>): void {
+    switch (label.kind) {
+        case "unit":
+        case "literal":
+            return;
+        case "natVar":
+            vars.add(label.index);
+            return;
+        case "pair":
+            collectLabelVars(label.left, vars);
+            collectLabelVars(label.right, vars);
+            return;
+        default:
+            assertNever(label);
+    }
+}
+
+// Ensures unplayed arena nodes never share a variable index with played moves or other unplayed nodes.
+function freshenUnusedLabel(label: Label, usedVars: Set<VarIndex>): Label {
+    switch (label.kind) {
+        case "unit":
+        case "literal":
+            return label;
+        case "natVar": {
+            const index = usedVars.has(label.index) ? newVar() : label.index;
+            usedVars.add(index);
+            return index === label.index ? label : { kind: "natVar", index };
+        }
+        case "pair":
+            return {
+                kind: "pair",
+                left: freshenUnusedLabel(label.left, usedVars),
+                right: freshenUnusedLabel(label.right, usedVars),
+            };
+        default:
+            return assertNever(label);
+    }
+}
+
+function cloneUnplayedSubtree(arenaNode: ArenaTree, usedVars: Set<VarIndex>): StrategyTree {
+    const label = freshenUnusedLabel(arenaNode.label, usedVars);
+    const children = arenaNode.children?.map(child => cloneUnplayedSubtree(child, usedVars));
+    return {
+        ...arenaNode,
+        label,
+        aggregate: hasAnyNat(label) ? true : undefined,
+        ...(children === undefined ? {} : { children }),
+    };
+}
+
+function countPlayedNodes(trees: readonly StrategyTree[]): number {
+    let count = 0;
+    const visit = (node: StrategyTree) => {
+        if (node.sequenceIndex !== undefined) count++;
+        node.children?.forEach(visit);
+    };
+    trees.forEach(visit);
+    return count;
+}
+
+// Builds context and result StrategyTree forests for a single sequence:
+// - Aggregate vs. copied variables: only the first chronological occurrence of a `natVar` is free
+//   (aggregate); subsequent occurrences copying it are bound (non-aggregate) and recorded in `boundVars`.
+// - Deaggregation: when a played move specializes an aggregate `Nat` slot (with a literal or a copied
+//   variable), it is separated from an unplayed aggregate remainder node `n`.
+// - Repetition: when a sequence plays the same arena node multiple times under the same justifier
+//   (e.g., calling a function twice), each occurrence gets its own subtree instance.
+// - Unplayed context: arena branches not visited in the sequence remain as unplayed nodes.
+export function sequenceToStrategyTrees(
+    sequence: Sequence,
+    contextArena: ArenaTree,
+    resultArena: ArenaTree,
+): { sequence: Sequence; contextTrees: StrategyTree[]; resultTrees: StrategyTree[] } {
+    const usedVars = new Set<VarIndex>();
+    const varBinder = new Map<VarIndex, number>();
+    const boundVarsByMove: Map<VarIndex, number>[] = sequence.map((move, moveIndex) => {
+        const moveVars = new Set<VarIndex>();
+        collectLabelVars(move.label, moveVars);
+        const bound = new Map<VarIndex, number>();
+        for (const index of moveVars) {
+            usedVars.add(index);
+            const binder = varBinder.get(index);
+            if (binder !== undefined) {
+                bound.set(index, binder);
+            } else {
+                varBinder.set(index, moveIndex);
+            }
+        }
+        return bound;
+    });
+
+    const matchesArenaNode = (move: SequenceNode, arenaNode: ArenaTree): boolean =>
+        move.node === arenaNode || sameArenaPath(move.node.path, arenaNode.path);
+
+    const buildPlayedNode = (moveIndex: number, arenaNode: ArenaTree): StrategyTree => {
+        const move = sequence[moveIndex];
+        const boundVars = boundVarsByMove[moveIndex];
+        const deaggregated = isMoreSpecific(move.label, arenaNode.label, boundVars) ? true : undefined;
+        const aggregate = hasFreeNat(move.label, boundVars) ? true : undefined;
+
+        const children: StrategyTree[] = [];
+        for (const arenaChild of arenaNode.children ?? []) {
+            const matchingIndices: number[] = [];
+            for (let i = moveIndex + 1; i < sequence.length; i++) {
+                const candidate = sequence[i];
+                if (candidate.back_edge === moveIndex && matchesArenaNode(candidate, arenaChild)) {
+                    matchingIndices.push(i);
+                }
+            }
+
+            if (matchingIndices.length === 0) {
+                children.push(cloneUnplayedSubtree(arenaChild, usedVars));
+            } else {
+                for (const childIdx of matchingIndices) {
+                    children.push(buildPlayedNode(childIdx, arenaChild));
+                    if (isMoreSpecific(sequence[childIdx].label, arenaChild.label, boundVarsByMove[childIdx])) {
+                        children.push(cloneUnplayedSubtree(arenaChild, usedVars));
+                    }
+                }
+            }
+        }
+
+        return {
+            ...arenaNode,
+            label: move.label,
+            aggregate,
+            sequenceIndex: moveIndex,
+            ...(move.back_edge === undefined ? {} : { backEdge: move.back_edge }),
+            ...(move.copyPath === undefined ? {} : { copyPath: move.copyPath }),
+            ...(deaggregated ? { deaggregated } : {}),
+            ...(boundVars.size > 0 ? { boundVars } : {}),
+            ...(children.length === 0 ? {} : { children }),
+        };
+    };
+
+    const buildRootForest = (rootArena: ArenaTree): StrategyTree[] => {
+        const rootIndices: number[] = [];
+        for (let i = 0; i < sequence.length; i++) {
+            const candidate = sequence[i];
+            if (candidate.back_edge === undefined && matchesArenaNode(candidate, rootArena)) {
+                rootIndices.push(i);
+            }
+        }
+        if (rootIndices.length === 0) {
+            return [cloneUnplayedSubtree(rootArena, usedVars)];
+        }
+        const trees: StrategyTree[] = [];
+        for (const rootIdx of rootIndices) {
+            trees.push(buildPlayedNode(rootIdx, rootArena));
+            if (isMoreSpecific(sequence[rootIdx].label, rootArena.label, boundVarsByMove[rootIdx])) {
+                trees.push(cloneUnplayedSubtree(rootArena, usedVars));
+            }
+        }
+        return trees;
+    };
+
+    const contextTrees = buildRootForest(contextArena);
+    const resultTrees = buildRootForest(resultArena);
+    const placedCount = countPlayedNodes(contextTrees) + countPlayedNodes(resultTrees);
+    if (placedCount !== sequence.length) {
+        throw new Error(`Expected ${sequence.length} played moves in strategy trees, but placed ${placedCount}.`);
+    }
+
+    return { sequence, contextTrees, resultTrees };
+}
+
+export function strategyTreesFromSequences(
+    result: SequencesResult,
+    fromArena: Arena,
+    toArena: Arena,
+): StrategySequenceTrees[] {
+    return maximalSequences(result.sequences).map(sequence => ({
+        ...sequenceToStrategyTrees(sequence, result.contextArena, result.resultArena),
+        fromArena,
+        toArena,
+    }));
+}
+
+export function strategyTreesFromTerm(typedTerm: TypedTerm): StrategySequenceTrees[] {
+    const { from, to } = getArenas(typedTerm);
+    return strategyTreesFromSequences(sequencesFromTerm(typedTerm), from, to);
+}
+
+// === Strategy Vis ===
+
+type StrategyLayoutNode = StrategyTree & { spacer?: true };
+
+const emptyStrategyTree: StrategyLayoutNode = {
+    label: unitLabel,
+    spacer: true,
+    path: [],
+    qa: "answer",
+    op: "proponent",
+};
+
 type PositionedSequenceNode = Pick<SequenceNode, "label" | "back_edge"> &
     Pick<ArenaTree, "qa" | "op"> & { x: number; y: number };
 
+export type PositionedStrategyNode = {
+    x: number;
+    y: number;
+    side: "context" | "result";
+    data: StrategyTree;
+};
+
+export type PositionedStrategyRegion = {
+    path: ArenaPath;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+};
+
+export type RoutedStrategyEdge = RoutedEdgeGeometry & {
+    source: PositionedStrategyNode;
+    target: PositionedStrategyNode;
+    kind: "back" | "forward";
+};
+
+export type StrategyPanelLayout = {
+    nodes: PositionedStrategyNode[];
+    regions: PositionedStrategyRegion[];
+    headerTokens: HeaderToken[];
+    rowDividerYs: number[];
+    edges: RoutedStrategyEdge[];
+    backEdges: RoutedStrategyEdge[];
+    unplayedEdges: RoutedStrategyEdge[];
+    minX: number;
+    maxX: number;
+    maxY: number;
+    width: number;
+    height: number;
+};
+
+function strategyNodeRadius(node: StrategyTree): number {
+    return node.sequenceIndex === undefined ? visConfig.unplayedNodeRadius : visConfig.nodeRadius;
+}
+
+function strategyInnerRadius(node: StrategyTree): number {
+    return node.sequenceIndex === undefined ? visConfig.unplayedInnerRadius : visConfig.innerRadius;
+}
+
+function strategyRegionPadding(node: StrategyTree): number {
+    const padMargin = visConfig.regionPadding - visConfig.nodeRadius;
+    return strategyNodeRadius(node) + padMargin;
+}
+
+function strategyRegionHalfWidth(node: StrategyTree): number {
+    return strategyRegionPadding(node) + visConfig.regionBottomOutset;
+}
+
+function routeStrategyEdge(
+    source: PositionedStrategyNode,
+    target: PositionedStrategyNode,
+    kind: "back" | "forward",
+    obstacles: readonly PositionedStrategyNode[],
+): RoutedStrategyEdge {
+    return {
+        source,
+        target,
+        kind,
+        ...routeGraphEdge(source, target, obstacles, strategyNodeRadius),
+    };
+}
+
+// Computes 2D coordinates for a single sequence's context and result strategy trees:
+// - Horizontal (`x`) positions align directly under each component of the arena syntax header
+//   (`from → to`), with deaggregated played/unplayed pairs grouped together inside their arena column
+//   and function `*` moves centered under their `⇒` operator.
+// - Vertical (`y`) positions encode the linear sequence order: each played move `i` sits at least
+//   `orderStep` below move `i - 1` (strictly one played node per row), clear of its parent and any
+//   overlapping node/region above it.
+// - Unplayed nodes align beside their paired played sibling (or `nodeSizeY` below their parent) and
+//   retain forward arena edges.
+export function layoutStrategySequenceTrees(
+    entry: StrategySequenceTrees,
+    paths: ArenaPathIndex,
+): StrategyPanelLayout {
+    const {
+        regionPadding,
+        regionTopPeak,
+        regionBottomOutset,
+        regionMinGap,
+        nodeSizeY,
+        orderStep,
+        treeGap,
+        unplayedPairGap,
+    } = visConfig;
+    const horizPad = regionPadding + regionBottomOutset;
+
+    const buildHierarchy = (roots: readonly StrategyTree[]) => {
+        const rootInput: StrategyLayoutNode = roots.length === 1
+            ? roots[0]
+            : { ...emptyStrategyTree, children: [...roots] };
+        const hierarchy = d3.hierarchy<StrategyLayoutNode>(rootInput, node => node.children ?? []);
+        const laidOut = d3.tree<StrategyLayoutNode>()(hierarchy);
+        const layoutNodes = laidOut.descendants();
+        const realNodes = layoutNodes.filter(node => !node.data.spacer);
+        return { laidOut, layoutNodes, realNodes };
+    };
+
+    const ctx = buildHierarchy(entry.contextTrees);
+    const res = buildHierarchy(entry.resultTrees);
+
+    const hasRegion = (path: ArenaPath): boolean =>
+        getArenaColorStops(path, paths).some(stop => stop.color !== "transparent");
+    const horizHalf = (node: StrategyTree): number =>
+        hasRegion(node.path) ? strategyRegionHalfWidth(node) : strategyNodeRadius(node);
+    const topExtent = (node: StrategyTree): number =>
+        hasRegion(node.path) ? strategyRegionPadding(node) + regionTopPeak : strategyNodeRadius(node);
+    const bottomExtent = (node: StrategyTree): number =>
+        hasRegion(node.path) ? strategyRegionPadding(node) + 1 : strategyNodeRadius(node);
+
+    // 1) Identify same-row groups: pair deaggregated played nodes with their unplayed remainders,
+    //    and recursively pair played children with the corresponding unplayed children of remainders.
+    type LayoutNode = d3.HierarchyPointNode<StrategyLayoutNode>;
+    const groupLeader = new Map<LayoutNode, LayoutNode>();
+    const groupMembers = new Map<LayoutNode, LayoutNode[]>();
+    for (const node of [...ctx.realNodes, ...res.realNodes]) {
+        groupLeader.set(node, node);
+        groupMembers.set(node, [node]);
+    }
+
+    const mergeIntoGroup = (target: LayoutNode, member: LayoutNode) => {
+        const leader = groupLeader.get(target)!;
+        const oldLeader = groupLeader.get(member)!;
+        if (leader === oldLeader) return;
+        const oldMembers = groupMembers.get(oldLeader)!;
+        const targetMembers = groupMembers.get(leader)!;
+        for (const item of oldMembers) {
+            groupLeader.set(item, leader);
+            targetMembers.push(item);
+        }
+        groupMembers.delete(oldLeader);
+    };
+
+    const pairSubtrees = (playedParent: LayoutNode, unplayedParent: LayoutNode) => {
+        const playedKids = (playedParent.children ?? []).filter(c => !c.data.spacer && c.data.sequenceIndex !== undefined);
+        const unplayedKids = (unplayedParent.children ?? []).filter(c => !c.data.spacer && c.data.sequenceIndex === undefined);
+        const pairedPlayed = new Set<LayoutNode>();
+        for (const uc of unplayedKids) {
+            const pc = playedKids.find(candidate => !pairedPlayed.has(candidate) && sameArenaPath(candidate.data.path, uc.data.path));
+            if (pc) {
+                pairedPlayed.add(pc);
+                mergeIntoGroup(pc, uc);
+                pairSubtrees(pc, uc);
+            }
+        }
+    };
+
+    for (const forestNodes of [ctx.layoutNodes, res.layoutNodes]) {
+        for (const node of forestNodes) {
+            const kids = (node.children ?? []).filter(c => !c.data.spacer);
+            for (let i = 0; i < kids.length - 1; i++) {
+                const curr = kids[i];
+                const next = kids[i + 1];
+                if (
+                    curr.data.sequenceIndex !== undefined &&
+                    next.data.sequenceIndex === undefined &&
+                    sameArenaPath(curr.data.path, next.data.path)
+                ) {
+                    mergeIntoGroup(curr, next);
+                    pairSubtrees(curr, next);
+                }
+            }
+        }
+    }
+
+    // Index row-groups by arena path key (preserving pre-order).
+    const groupsByPath = new Map<string, LayoutNode[][]>();
+    for (const members of groupMembers.values()) {
+        const key = members[0].data.path.join("/");
+        const list = groupsByPath.get(key);
+        if (list) {
+            list.push(members);
+        } else {
+            groupsByPath.set(key, [members]);
+        }
+    }
+
+    const measureRowGroup = (members: readonly LayoutNode[]) => {
+        const rel: number[] = [0];
+        for (let i = 1; i < members.length; i++) {
+            rel.push(rel[i - 1] + strategyNodeRadius(members[i - 1].data) + strategyNodeRadius(members[i].data) + unplayedPairGap);
+        }
+        const leftExtent = -horizHalf(members[0].data);
+        const rightExtent = rel[rel.length - 1] + horizHalf(members[members.length - 1].data);
+        return {
+            rel,
+            width: rightExtent - leftExtent,
+            centerOffset: (leftExtent + rightExtent) / 2,
+        };
+    };
+
+    const placeRowGroupsAt = (groups: readonly LayoutNode[][], cx: number): { nodes: LayoutNode[]; maxWidth: number } => {
+        const positioned: LayoutNode[] = [];
+        let maxWidth = 0;
+        for (const members of groups) {
+            const { rel, width, centerOffset } = measureRowGroup(members);
+            maxWidth = Math.max(maxWidth, width);
+            for (let i = 0; i < members.length; i++) {
+                members[i].x = cx + rel[i] - centerOffset;
+                positioned.push(members[i]);
+            }
+        }
+        return { nodes: positioned, maxWidth };
+    };
+
+    // 2) Recursively lay out the arena syntax header tokens and node x-positions so every arena
+    //    component aligns directly above the column of nodes belonging to it.
+    const placeColumn = (columnPaths: readonly ArenaPath[], cx: number) => {
+        const columnGroups: LayoutNode[][] = [];
+        for (const colPath of columnPaths) {
+            const groups = groupsByPath.get(colPath.join("/"));
+            if (groups) columnGroups.push(...groups);
+        }
+        return placeRowGroupsAt(columnGroups, cx);
+    };
+    const shiftNodeX = (node: LayoutNode, dx: number) => { node.x += dx; };
+
+    const fromBlock = layoutArenaColumns(entry.fromArena, ["param"], paths, placeColumn, shiftNodeX);
+    const toBlock = layoutArenaColumns(entry.toArena, ["result"], paths, placeColumn, shiftNodeX);
+
+    const toArrowW = estimateHeaderTokenWidth("\u2192", false);
+    const toShift = Math.max(
+        fromBlock.nodeMaxX + treeGap - toBlock.nodeMinX,
+        fromBlock.textMaxX + toArrowW + 20 - toBlock.textMinX,
+    );
+    shiftArenaBlock(toBlock, toShift, shiftNodeX);
+
+    const arrowMidX = (fromBlock.nodeMaxX + toBlock.nodeMinX) / 2;
+    const arrowMinX = fromBlock.textMaxX + toArrowW / 2 + 10;
+    const arrowMaxX = toBlock.textMinX - toArrowW / 2 - 10;
+    const arrowX = arrowMinX <= arrowMaxX
+        ? Math.max(arrowMinX, Math.min(arrowMaxX, arrowMidX))
+        : (arrowMinX + arrowMaxX) / 2;
+
+    const headerTokens: HeaderToken[] = [
+        ...fromBlock.tokens,
+        { text: "\u2192", x: arrowX, width: toArrowW },
+        ...toBlock.tokens,
+    ];
+
+    // Normalize panel x so the left edge of all nodes/header starts at 0.
+    const initialMinX = Math.min(
+        fromBlock.nodeMinX,
+        toBlock.nodeMinX,
+        fromBlock.textMinX,
+        toBlock.textMinX,
+    );
+    for (const token of headerTokens) token.x -= initialMinX;
+    for (const node of [...ctx.realNodes, ...res.realNodes]) node.x -= initialMinX;
+
+    // 3) Assign vertical coordinates encoding linear sequence order using finalized x positions.
+    const playedBySeqIdx = new Map<number, LayoutNode>();
+    for (const node of [...ctx.realNodes, ...res.realNodes]) {
+        if (node.data.sequenceIndex !== undefined) {
+            playedBySeqIdx.set(node.data.sequenceIndex, node);
+        }
+    }
+
+    const placedNodes: LayoutNode[] = [];
+    const overlapsHorizontally = (a: LayoutNode, b: LayoutNode): boolean =>
+        Math.abs(a.x - b.x) < horizHalf(a.data) + horizHalf(b.data) + regionMinGap - 0.5;
+    const minVerticalSep = (upper: StrategyTree, lower: StrategyTree): number =>
+        bottomExtent(upper) + topExtent(lower) + regionMinGap;
+
+    // 3a) Place played moves in sequence order (0 .. n - 1):
+    //     strictly one played node per row with zero vertical overlap (nodes or regions),
+    //     clear of its justifying parent and any earlier node/region overlapping horizontally.
+    for (let seqIdx = 0; seqIdx < entry.sequence.length; seqIdx++) {
+        const node = playedBySeqIdx.get(seqIdx);
+        if (!node) continue;
+
+        let y = 0;
+        if (seqIdx > 0) {
+            const prevPlayed = playedBySeqIdx.get(seqIdx - 1)!;
+            y = prevPlayed.y + Math.max(orderStep, minVerticalSep(prevPlayed.data, node.data));
+        }
+
+        if (node.parent && !node.parent.data.spacer) {
+            y = Math.max(y, node.parent.y + nodeSizeY);
+        }
+
+        const members = groupMembers.get(node) ?? [node];
+        for (const member of members) {
+            for (const prev of placedNodes) {
+                if (overlapsHorizontally(prev, member)) {
+                    y = Math.max(y, prev.y + Math.max(nodeSizeY, minVerticalSep(prev.data, member.data)));
+                }
+            }
+        }
+
+        node.y = y;
+        placedNodes.push(node);
+    }
+
+    // 3b) Place unplayed nodes top-down: paired unplayed nodes share their played partner's row;
+    //     unpaired unplayed nodes sit `nodeSizeY` below their parent, clear of any other-row node.
+    const placeUnplayed = (forestNodes: readonly LayoutNode[]) => {
+        const lastPlayedY = entry.sequence.length > 0
+            ? (playedBySeqIdx.get(entry.sequence.length - 1)?.y ?? 0)
+            : 0;
+
+        for (const node of forestNodes) {
+            if (node.data.spacer || node.data.sequenceIndex !== undefined) {
+                continue;
+            }
+            const leader = groupLeader.get(node)!;
+            if (leader !== node && leader.data.sequenceIndex !== undefined) {
+                node.y = leader.y;
+                placedNodes.push(node);
+                continue;
+            }
+
+            let candidateY = (!node.parent || node.parent.data.spacer)
+                ? lastPlayedY + orderStep
+                : node.parent.y + nodeSizeY;
+
+            while (
+                placedNodes.some(other => {
+                    const sharesGroup = groupLeader.get(other) === leader;
+                    if (sharesGroup || !overlapsHorizontally(other, node)) {
+                        return false;
+                    }
+                    const requiredSep = other.y <= candidateY
+                        ? minVerticalSep(other.data, node.data)
+                        : minVerticalSep(node.data, other.data);
+                    return Math.abs(other.y - candidateY) < requiredSep - 0.5;
+                })
+            ) {
+                candidateY += nodeSizeY;
+            }
+
+            node.y = candidateY;
+            placedNodes.push(node);
+        }
+    };
+
+    placeUnplayed(ctx.layoutNodes);
+    placeUnplayed(res.layoutNodes);
+
+    // 4) Compute arena background regions from finalized (x, y) positions using each node's radius-based padding.
+    const regions: PositionedStrategyRegion[] = [
+        ...getArenaBackgroundRegions(ctx.layoutNodes, strategyRegionPadding, paths),
+        ...getArenaBackgroundRegions(res.layoutNodes, strategyRegionPadding, paths),
+    ];
+
+    const nodes: PositionedStrategyNode[] = [];
+    const nodeMap = new Map<LayoutNode, PositionedStrategyNode>();
+    for (const [side, realNodes] of [["context", ctx.realNodes], ["result", res.realNodes]] as const) {
+        for (const node of realNodes) {
+            const positioned: PositionedStrategyNode = { x: node.x, y: node.y, side, data: node.data };
+            nodeMap.set(node, positioned);
+            nodes.push(positioned);
+        }
+    }
+
+    // 5) Route all tree edges:
+    //    - Played child (has `backEdge`): back edge from child -> parent.
+    //    - Unplayed child: forward arena edge from parent -> child.
+    const edges: RoutedStrategyEdge[] = [];
+    for (const laidOut of [ctx.laidOut, res.laidOut]) {
+        for (const link of laidOut.links()) {
+            if (link.source.data.spacer || link.target.data.spacer) {
+                continue;
+            }
+            const parentNode = nodeMap.get(link.source);
+            const childNode = nodeMap.get(link.target);
+            if (!parentNode || !childNode) continue;
+            const obstacles = nodes.filter(other => other !== parentNode && other !== childNode);
+            if (link.target.data.backEdge !== undefined) {
+                edges.push(routeStrategyEdge(childNode, parentNode, "back", obstacles));
+            } else {
+                edges.push(routeStrategyEdge(parentNode, childNode, "forward", obstacles));
+            }
+        }
+    }
+
+    const backEdges = edges.filter(edge => edge.kind === "back");
+    const unplayedEdges = edges.filter(edge => edge.kind === "forward");
+
+    const edgePad = 12;
+    const minX = Math.min(
+        d3.min(nodes, node => node.x - horizHalf(node.data)) ?? 0,
+        d3.min(headerTokens, token => token.x - token.width / 2) ?? Infinity,
+        d3.min(edges, edge => edge.minX - edgePad) ?? Infinity,
+    );
+    const maxX = Math.max(
+        d3.max(nodes, node => node.x + horizHalf(node.data)) ?? horizPad * 2,
+        d3.max(headerTokens, token => token.x + token.width / 2) ?? -Infinity,
+        d3.max(edges, edge => edge.maxX + edgePad) ?? -Infinity,
+    );
+    const maxY = d3.max(nodes, node => node.y + bottomExtent(node.data)) ?? regionPadding;
+
+    // Place a horizontal separator centered in the gap between every pair of consecutive rows.
+    const rowYs = [...new Set(nodes.map(node => node.y))].sort((a, b) => a - b);
+    const rowDividerYs: number[] = [];
+    for (let i = 0; i < rowYs.length - 1; i++) {
+        rowDividerYs.push((rowYs[i] + rowYs[i + 1] + 1 - regionTopPeak) / 2);
+    }
+
+    return {
+        nodes,
+        regions,
+        headerTokens,
+        rowDividerYs,
+        edges,
+        backEdges,
+        unplayedEdges,
+        minX,
+        maxX,
+        maxY,
+        width: Math.max(horizPad * 2, maxX - minX),
+        height: maxY + regionPadding + regionTopPeak,
+    };
+}
+
+export type PositionedHeaderToken = HeaderToken & { y: number };
+
+export type StrategyRowDivider = {
+    x1: number;
+    x2: number;
+    y: number;
+};
+
+export type StackedStrategyPanel = {
+    headerY: number;
+    topY: number;
+    bottomY: number;
+    headerTokens: PositionedHeaderToken[];
+    rowDividers: StrategyRowDivider[];
+    nodes: PositionedStrategyNode[];
+    regions: PositionedStrategyRegion[];
+};
+
+export type StrategyLayout = {
+    panels: StackedStrategyPanel[];
+    nodes: PositionedStrategyNode[];
+    regions: PositionedStrategyRegion[];
+    headerTokens: PositionedHeaderToken[];
+    rowDividers: StrategyRowDivider[];
+    backEdges: RoutedStrategyEdge[];
+    unplayedEdges: RoutedStrategyEdge[];
+    width: number;
+    height: number;
+};
+
+// Stacks maximal strategy sequence panels vertically, using each sequence's arena syntax header
+// to introduce and separate it from the previous sequence.
+export function layoutStrategyTrees(
+    sequenceTrees: readonly StrategySequenceTrees[],
+    paths: ArenaPathIndex,
+): StrategyLayout {
+    const {
+        regionPadding,
+        regionTopPeak,
+        margin,
+        sequenceGap,
+        headerBoxHeight,
+        headerGap,
+        legendHeight,
+    } = visConfig;
+    const legendWidth = 320;
+
+    const rawPanels = sequenceTrees.map(entry => layoutStrategySequenceTrees(entry, paths));
+    const sharedMinX = rawPanels.length > 0 ? Math.min(...rawPanels.map(panel => panel.minX)) : 0;
+    const dx = margin - sharedMinX;
+
+    const panels: StackedStrategyPanel[] = [];
+    const nodes: PositionedStrategyNode[] = [];
+    const regions: PositionedStrategyRegion[] = [];
+    const headerTokens: PositionedHeaderToken[] = [];
+    const rowDividers: StrategyRowDivider[] = [];
+    const backEdges: RoutedStrategyEdge[] = [];
+    const unplayedEdges: RoutedStrategyEdge[] = [];
+
+    let cursorY: number = margin;
+    let maxRight = 0;
+
+    for (let i = 0; i < rawPanels.length; i++) {
+        if (i > 0) {
+            cursorY += sequenceGap;
+        }
+        const panel = rawPanels[i];
+        const headerY = cursorY + headerBoxHeight / 2;
+        const topOffset = cursorY + headerBoxHeight + headerGap + regionPadding + regionTopPeak;
+
+        const panelHeaderTokens: PositionedHeaderToken[] = panel.headerTokens.map(token => ({
+            ...token,
+            x: token.x + dx,
+            y: headerY,
+        }));
+        headerTokens.push(...panelHeaderTokens);
+
+        const panelRowDividers: StrategyRowDivider[] = panel.rowDividerYs.map(y => ({
+            x1: panel.minX + dx,
+            x2: panel.maxX + dx,
+            y: y + topOffset,
+        }));
+        rowDividers.push(...panelRowDividers);
+
+        const shiftedNodes = new Map<PositionedStrategyNode, PositionedStrategyNode>();
+        const panelNodes: PositionedStrategyNode[] = [];
+        for (const node of panel.nodes) {
+            const shifted: PositionedStrategyNode = {
+                ...node,
+                x: node.x + dx,
+                y: node.y + topOffset,
+            };
+            shiftedNodes.set(node, shifted);
+            panelNodes.push(shifted);
+            nodes.push(shifted);
+        }
+
+        const panelRegions: PositionedStrategyRegion[] = [];
+        for (const region of panel.regions) {
+            const shifted: PositionedStrategyRegion = {
+                ...region,
+                x: region.x + dx,
+                y: region.y + topOffset,
+            };
+            panelRegions.push(shifted);
+            regions.push(shifted);
+        }
+
+        for (const edge of panel.edges) {
+            const shiftedPoints: EdgePoint[] = edge.points.map(([x, y]) => [x + dx, y + topOffset]);
+            const shiftedEdge: RoutedStrategyEdge = {
+                ...edge,
+                source: shiftedNodes.get(edge.source)!,
+                target: shiftedNodes.get(edge.target)!,
+                points: shiftedPoints,
+                d: arenaEdgeLine(shiftedPoints) ?? "",
+                minX: edge.minX + dx,
+                maxX: edge.maxX + dx,
+            };
+            if (edge.kind === "back") {
+                backEdges.push(shiftedEdge);
+            } else {
+                unplayedEdges.push(shiftedEdge);
+            }
+        }
+
+        const bottomY = topOffset + panel.maxY;
+        panels.push({
+            headerY,
+            topY: cursorY,
+            bottomY,
+            headerTokens: panelHeaderTokens,
+            rowDividers: panelRowDividers,
+            nodes: panelNodes,
+            regions: panelRegions,
+        });
+
+        cursorY = bottomY;
+        maxRight = Math.max(maxRight, panel.maxX + dx);
+    }
+
+    const width = Math.max(legendWidth + margin * 2, maxRight + margin);
+    const height = Math.max(160, cursorY + margin) + legendHeight;
+
+    return {
+        panels,
+        nodes,
+        regions,
+        headerTokens,
+        rowDividers,
+        backEdges,
+        unplayedEdges,
+        width,
+        height,
+    };
+}
+
 let nextStrategyVisualizationId = 1;
 
-export function visStrategy(typedTerm: TypedTerm) {
-    const { sequences } = sequencesFromTerm(typedTerm);
-    return visSequences(maximalSequences(sequences), "Strategy sequences", "vertical");
+export function visStrategy(typedTerm: TypedTerm, paths?: ArenaPathIndex) {
+    const [from, to] = arenaStrings(typedTerm);
+    const resolvedPaths = paths ?? indexArenaStringPaths([...from, ...to]);
+    const sequenceTrees = strategyTreesFromTerm(typedTerm);
+    return visStrategyTrees(sequenceTrees, resolvedPaths, "Strategy sequences");
+}
+
+export function visStrategyTrees(
+    sequenceTrees: readonly StrategySequenceTrees[],
+    paths: ArenaPathIndex,
+    ariaLabel = "Strategy sequences",
+) {
+    const {
+        fontSize,
+        unplayedFontSize,
+        margin,
+        edgeStrokeWidth,
+        nodeStrokeWidth,
+        rowDividerStrokeWidth,
+        rowDividerDashArray,
+        rowDividerOpacity,
+        arrowMarkerSize,
+        legendHeight,
+        legendFontSize,
+        unplayedOpacity,
+        playerColors,
+    } = visConfig;
+    const fontFamily = getComputedStyle(document.body).fontFamily;
+
+    const {
+        nodes: allNodes,
+        regions: allRegions,
+        headerTokens: allHeaderTokens,
+        rowDividers: allRowDividers,
+        backEdges: allBackEdges,
+        unplayedEdges: allUnplayedEdges,
+        width,
+        height,
+    } = layoutStrategyTrees(sequenceTrees, paths);
+
+    const svg = d3.create("svg")
+        .attr("viewBox", `0 0 ${width} ${height}`)
+        .attr("width", width)
+        .attr("height", height)
+        .attr("role", "img")
+        .attr("aria-label", ariaLabel)
+        .style("max-width", "none")
+        .style("height", "auto");
+
+    const visualizationId = nextStrategyVisualizationId++;
+    const gradientPrefix = `strategy-background-${visualizationId}`;
+    const arrowMarkerId = `strategy-edge-arrow-${visualizationId}`;
+    const defs = svg.append("defs");
+
+    const gradients = defs
+        .selectAll("linearGradient")
+        .data(allRegions)
+        .join("linearGradient")
+        .attr("id", (_, index) => `${gradientPrefix}-${index}`)
+        .attr("x1", "0%")
+        .attr("y1", "0%")
+        .attr("x2", "100%")
+        .attr("y2", "0%");
+    gradients.selectAll("stop")
+        .data(region => getArenaColorStops(region.path, paths))
+        .join("stop")
+        .attr("offset", stop => stop.offset)
+        .attr("stop-color", stop => stop.color);
+
+    defs.append("marker")
+        .attr("id", arrowMarkerId)
+        .attr("viewBox", "0 -5 10 10")
+        .attr("refX", 9)
+        .attr("refY", 0)
+        .attr("markerWidth", arrowMarkerSize)
+        .attr("markerHeight", arrowMarkerSize)
+        .attr("markerUnits", "userSpaceOnUse")
+        .attr("orient", "auto")
+        .append("path")
+        .attr("d", "M0,-4L10,0L0,4Z")
+        .attr("fill", "#000");
+
+    renderArenaHeaderTokens(svg, allHeaderTokens, paths, token => token.y, fontFamily, "strategy-headers", "strategy-header-token");
+
+    if (allRowDividers.length > 0) {
+        svg.append("g")
+            .attr("class", "strategy-row-dividers")
+            .attr("pointer-events", "none")
+            .selectAll("line")
+            .data(allRowDividers)
+            .join("line")
+            .attr("x1", divider => divider.x1)
+            .attr("x2", divider => divider.x2)
+            .attr("y1", divider => divider.y)
+            .attr("y2", divider => divider.y)
+            .attr("stroke", "#000")
+            .attr("stroke-opacity", rowDividerOpacity)
+            .attr("stroke-width", rowDividerStrokeWidth)
+            .attr("stroke-dasharray", rowDividerDashArray)
+            .attr("shape-rendering", "crispEdges");
+    }
+
+    svg.append("g")
+        .attr("class", "arena-backgrounds")
+        .attr("pointer-events", "none")
+        .selectAll("path")
+        .data(allRegions)
+        .join("path")
+        .attr("data-arena-path", region => JSON.stringify(region.path))
+        .attr("d", region => arenaRegionPath(region))
+        .attr("fill", (_, index) => `url(#${gradientPrefix}-${index})`)
+        .style("mix-blend-mode", "multiply");
+
+    svg.append("g")
+        .attr("class", "strategy-unplayed-edges")
+        .attr("opacity", unplayedOpacity)
+        .selectAll("path")
+        .data(allUnplayedEdges)
+        .join("path")
+        .attr("d", edge => arenaEdgeLine(edge.points))
+        .attr("fill", "none")
+        .attr("stroke", "#000")
+        .attr("stroke-width", edgeStrokeWidth)
+        .attr("marker-end", `url(#${arrowMarkerId})`);
+
+    svg.append("g")
+        .attr("class", "strategy-back-edges")
+        .selectAll("path")
+        .data(allBackEdges)
+        .join("path")
+        .attr("d", edge => arenaEdgeLine(edge.points))
+        .attr("fill", "none")
+        .attr("stroke", "#000")
+        .attr("stroke-width", edgeStrokeWidth)
+        .attr("marker-end", `url(#${arrowMarkerId})`);
+
+    const nodes = svg.append("g")
+        .attr("class", "strategy-nodes")
+        .selectAll<SVGGElement, PositionedStrategyNode>("g")
+        .data(allNodes)
+        .join("g")
+        .attr("class", node => node.data.sequenceIndex === undefined ? "strategy-node unplayed" : "strategy-node played")
+        .attr("data-arena-path", node => JSON.stringify(node.data.path))
+        .attr("data-sequence-index", node => node.data.sequenceIndex === undefined ? null : String(node.data.sequenceIndex))
+        .attr("opacity", node => node.data.sequenceIndex === undefined ? unplayedOpacity : 1)
+        .attr("transform", node => `translate(${node.x},${node.y})`);
+
+    nodes.filter(node => node.data.qa === "answer")
+        .append("circle")
+        .attr("r", node => strategyNodeRadius(node.data));
+    nodes.filter(node => node.data.qa === "question")
+        .append("rect")
+        .attr("x", node => -strategyNodeRadius(node.data))
+        .attr("y", node => -strategyNodeRadius(node.data))
+        .attr("width", node => strategyNodeRadius(node.data) * 2)
+        .attr("height", node => strategyNodeRadius(node.data) * 2);
+
+    const aggregateNodes = nodes.filter(node => node.data.aggregate === true);
+    aggregateNodes.filter(node => node.data.qa === "answer")
+        .append("circle")
+        .attr("class", "aggregate-outline")
+        .attr("r", node => strategyInnerRadius(node.data));
+    aggregateNodes.filter(node => node.data.qa === "question")
+        .append("rect")
+        .attr("class", "aggregate-outline")
+        .attr("x", node => -strategyInnerRadius(node.data))
+        .attr("y", node => -strategyInnerRadius(node.data))
+        .attr("width", node => strategyInnerRadius(node.data) * 2)
+        .attr("height", node => strategyInnerRadius(node.data) * 2);
+
+    nodes.selectAll<SVGCircleElement | SVGRectElement, PositionedStrategyNode>("circle, rect")
+        .attr("fill", "none")
+        .attr("stroke", node => playerColors[node.data.op])
+        .attr("stroke-width", nodeStrokeWidth);
+
+    nodes.append("text")
+        .attr("y", 0)
+        .attr("dominant-baseline", "middle")
+        .attr("text-anchor", "middle")
+        .attr("font-family", fontFamily)
+        .attr("font-size", node => node.data.sequenceIndex === undefined ? unplayedFontSize : fontSize)
+        .selectAll("tspan")
+        .data(node => getLabelParts(node.data.label))
+        .join("tspan")
+        .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
+        .attr("font-size", part => part.subscript ? "70%" : null)
+        .text(part => part.text);
+
+    // == Legend ==
+    const legend = svg.append("g")
+        .attr("class", "arena-legend")
+        .attr("transform", `translate(${margin},${height - legendHeight + 16})`)
+        .attr("font-family", fontFamily)
+        .attr("font-size", legendFontSize);
+
+    legend.append("rect")
+        .attr("x", 0)
+        .attr("y", -5)
+        .attr("width", 10)
+        .attr("height", 10);
+    legend.append("circle")
+        .attr("cx", 103)
+        .attr("r", 5);
+    for (const radius of [6, 3]) {
+        legend.append("circle")
+            .attr("cx", 196)
+            .attr("r", radius);
+        legend.append("rect")
+            .attr("x", 216 - radius)
+            .attr("y", -radius)
+            .attr("width", radius * 2)
+            .attr("height", radius * 2);
+    }
+    legend.selectAll("rect, circle")
+        .attr("fill", "none")
+        .attr("stroke", "#555")
+        .attr("stroke-width", nodeStrokeWidth);
+    legend.selectAll("text")
+        .data([
+            { x: 16, label: "Questions" },
+            { x: 114, label: "Answers" },
+            { x: 230, label: "Aggregate" },
+        ])
+        .join("text")
+        .attr("x", entry => entry.x)
+        .attr("dominant-baseline", "middle")
+        .text(entry => entry.label);
+
+    const playerLegend = legend.selectAll("g.player-key")
+        .data<ArenaTree["op"]>(["proponent", "opponent"])
+        .join("g")
+        .attr("class", "player-key")
+        .attr("transform", (_, index) => `translate(${index * 98},22)`);
+    playerLegend.append("circle")
+        .attr("cx", 5)
+        .attr("r", 5)
+        .attr("fill", "none")
+        .attr("stroke", player => playerColors[player])
+        .attr("stroke-width", nodeStrokeWidth);
+    playerLegend.append("text")
+        .attr("x", 16)
+        .attr("dominant-baseline", "middle")
+        .text(player => player === "proponent" ? "Proponent" : "Opponent");
+
+    const unplayedLegend = legend.append("g")
+        .attr("class", "unplayed-key")
+        .attr("transform", "translate(196,22)");
+    unplayedLegend.append("circle")
+        .attr("cx", 5)
+        .attr("r", 3.5)
+        .attr("fill", "none")
+        .attr("stroke", "#555")
+        .attr("stroke-width", nodeStrokeWidth)
+        .attr("opacity", unplayedOpacity);
+    unplayedLegend.append("text")
+        .attr("x", 16)
+        .attr("dominant-baseline", "middle")
+        .text("Unplayed");
+
+    return svg.node()!;
 }
 
 export function visSequences(
@@ -1958,7 +3057,7 @@ export function visSequences(
         .attr("dominant-baseline", "middle")
         .attr("text-anchor", "middle")
         .attr("font-family", getComputedStyle(document.body).fontFamily)
-        .attr("font-size", 16)
+        .attr("font-size", visConfig.fontSize)
         .selectAll("tspan")
         .data(move => getLabelParts(move.label))
         .join("tspan")

@@ -37,7 +37,7 @@ const renderStrategy = () => {
         sequencesTitle.textContent = "Strategy sequences";
         const sequences = document.createElement("div");
         sequences.className = "strategy-sequences";
-        sequences.append(visStrategy(typedTerm));
+        sequences.append(visStrategy(typedTerm, paths));
         container.replaceChildren(syntaxTitle, syntax, sequencesTitle, sequences);
         termInput.removeAttribute("aria-invalid");
         errorMessage.textContent = "";
