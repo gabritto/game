@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Arena</title>
+        <link rel="stylesheet" href="/src/syntax-input.css">
+        <link rel="stylesheet" href="/src/buttons.css">
+        <style>
+            body {
+                margin: 24px;
+                font-family: Georgia, serif;
+            }
+
+            nav {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 16px;
+                margin-bottom: 24px;
+            }
+
+            form {
+                max-width: 800px;
+            }
+
+            label,
+            h2 {
+                display: block;
+                margin: 24px 0 8px;
+                font-size: 16px;
+                font-weight: bold;
+            }
+
+            .type-controls {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px;
+            }
+
+            #type-error {
+                color: #b42318;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+            }
+
+            #arena-syntax {
+                max-width: 800px;
+                margin: 0;
+                font-size: var(--syntax-font-size);
+                overflow-wrap: anywhere;
+            }
+
+            svg {
+                display: block;
+            }
+        </style>
+    </head>
+    <body>
+        <nav aria-label="Primary navigation">
+            <a href="/">Explainer</a>
+            <a href="/strategy.html">Strategy</a>
+        </nav>
+        <main>
+            <h1>Arena</h1>
+            <form id="arena-form">
+                <label for="type-input">Type syntax</label>
+                <div class="type-controls">
+                    <div class="syntax-field">
+                        <div id="type-highlight" class="syntax-highlight" aria-hidden="true"></div>
+                        <input id="type-input" name="type" type="text"
+                            value="(nat x unit) -> nat" required
+                            autocomplete="off" spellcheck="false"
+                            aria-describedby="type-error">
+                    </div>
+                    <button type="submit">Build Arena</button>
+                </div>
+                <pre id="type-error" role="alert" hidden></pre>
+            </form>
+            <div id="arena"></div>
+        </main>
+        <script type="module" src="/src/arena-page.ts"></script>
+    </body>
+</html>

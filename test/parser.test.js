@@ -20,7 +20,7 @@ registerHooks({
 
 const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
 const { arenaFromType, arenaRegionPath, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, layoutArena, typeToStringParts, unitLabel, visConfig } = await import("../dist/arena.js");
-const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, layoutStrategySequenceTrees, layoutStrategyTrees, maximalSequences, sequenceToStrategyTrees, sequencesFromTerm, strategyFromTerm, strategyTreesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
+const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, layoutStrategySequenceTrees, layoutStrategyTrees, maximalSequences, plusStrategy, sequenceToStrategyTrees, sequencesFromTerm, strategyFromTerm, strategyTreesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
   const { arenaString, arenaTree } = arenaToStringAndTree(arenaFromType(parseType(source)));
@@ -1170,4 +1170,111 @@ test("stacks maximal strategy sequences vertically with each arena header separa
       assert.ok(currMinX < prevMaxX && prevMinX < currMaxX);
     }
   }
+});
+
+test("computes addition strategies via partial left pairing composed with PLUS", () => {
+  // Direct PLUS : Nat x Nat -> Nat on concrete and symbolic pairs
+  const plus = plusStrategy();
+  assert.deepEqual(
+    plus.respond([{ label: { kind: "pair", left: { kind: "literal", value: 2 }, right: { kind: "literal", value: 3 } }, node: plus.contextArena }])?.label,
+    { kind: "literal", value: 5 },
+  );
+  const v0 = { kind: "natVar", index: 0 };
+  const v1 = { kind: "natVar", index: 1 };
+  assert.deepEqual(
+    plus.respond([{ label: { kind: "pair", left: v0, right: v1 }, node: plus.contextArena }])?.label,
+    { kind: "add", left: v0, right: v1 },
+  );
+  assert.deepEqual(
+    plus.respond([{ label: { kind: "pair", left: v0, right: { kind: "literal", value: 0 } }, node: plus.contextArena }])?.label,
+    v0,
+  );
+  const symSum = plus.respond([{ label: { kind: "pair", left: { kind: "add", left: v0, right: { kind: "literal", value: 1 } }, right: { kind: "literal", value: 2 } }, node: plus.contextArena }])?.label;
+  assert.deepEqual(symSum, { kind: "add", left: v0, right: { kind: "literal", value: 3 } });
+  assert.equal(labelToString(symSum), "n + 3");
+  assert.deepEqual(getLabelParts(symSum), [
+    { text: "n" }, { text: "0", subscript: true }, { text: " + " }, { text: "3" },
+  ]);
+
+  // Closed additions (including curried functions and higher-order calls)
+  for (const [source, expected] of [
+    ["|- 2 + 3", 5],
+    [String.raw`|- (\x: nat. \y: nat. x + y) 2 3`, 5],
+    [String.raw`|- (\f: nat -> nat. f 1 + f 2) (\x: nat. x + 10)`, 23],
+    [String.raw`|- (\f: nat -> nat. f (f 0)) (\x: nat. x + 1)`, 2],
+  ]) {
+    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(source));
+    const max = maximalSequences(sequencesFromTerm(typedTerm).sequences);
+    assert.equal(max.length, 1, source);
+    assert.deepEqual(max[0].map(m => m.label), [unitLabel, { kind: "literal", value: expected }], source);
+  }
+
+  // Open symbolic addition simplifies nested constants and deaggregates in strategy trees
+  const openTerm = typingJudgmentToTypedTerm(parseTypingJudgment("x: nat |- (x + 1) + 2"));
+  const [openTree] = strategyTreesFromTerm(openTerm);
+  assert.equal(openTree.contextTrees.length, 1);
+  assert.equal(openTree.contextTrees[0].aggregate, true);
+  assert.equal(openTree.resultTrees.length, 2);
+  const [playedSum, unplayedRemainder] = openTree.resultTrees;
+  assert.equal(playedSum.label.kind, "add");
+  assert.deepEqual(playedSum.label.left, openTree.contextTrees[0].label);
+  assert.deepEqual(playedSum.label.right, { kind: "literal", value: 3 });
+  assert.equal(playedSum.aggregate, undefined);
+  assert.equal(playedSum.deaggregated, true);
+  assert.equal(playedSum.boundVars?.get(openTree.contextTrees[0].label.index), 0);
+  assert.equal(unplayedRemainder.sequenceIndex, undefined);
+  assert.equal(unplayedRemainder.aggregate, true);
+
+  // Left-to-right evaluation order in f 1 + f 2 and symbolic sum of both answers
+  const hoAddTerm = typingJudgmentToTypedTerm(parseTypingJudgment("f: nat -> nat |- f 1 + f 2"));
+  const [hoAddTree] = strategyTreesFromTerm(hoAddTerm);
+  const seq = hoAddTree.sequence;
+  assert.deepEqual(
+    seq.map(m => [m.node.path.join("."), m.back_edge]),
+    [
+      ["param", undefined],
+      ["param.param", 0],
+      ["param.result", 1],
+      ["param.param", 0],
+      ["param.result", 3],
+      ["result", undefined],
+    ],
+  );
+  assert.deepEqual(seq[1].label, { kind: "literal", value: 1 });
+  assert.deepEqual(seq[3].label, { kind: "literal", value: 2 });
+  assert.equal(seq[2].label.kind, "natVar");
+  assert.equal(seq[4].label.kind, "natVar");
+  assert.notEqual(seq[2].label.index, seq[4].label.index);
+  assert.deepEqual(seq[5].label, { kind: "add", left: seq[2].label, right: seq[4].label });
+
+  const [hoResultPlayed, hoResultUnplayed] = hoAddTree.resultTrees;
+  assert.equal(hoResultPlayed.aggregate, undefined);
+  assert.equal(hoResultPlayed.deaggregated, true);
+  assert.equal(hoResultPlayed.boundVars?.get(seq[2].label.index), 2);
+  assert.equal(hoResultPlayed.boundVars?.get(seq[4].label.index), 4);
+  assert.equal(hoResultUnplayed.sequenceIndex, undefined);
+  assert.equal(hoResultUnplayed.aggregate, true);
+
+  // Curried successor lambda |- \x: nat. x + 1
+  const succTerm = typingJudgmentToTypedTerm(parseTypingJudgment(String.raw`|- \x: nat. x + 1`));
+  const [succTree] = strategyTreesFromTerm(succTerm);
+  const succSeq = succTree.sequence;
+  assert.equal(succSeq.length, 4);
+  assert.equal(succSeq[2].label.kind, "natVar");
+  assert.deepEqual(succSeq[3].label, { kind: "add", left: succSeq[2].label, right: { kind: "literal", value: 1 } });
+  const paramNode = succTree.resultTrees[0].children[0];
+  assert.equal(paramNode.aggregate, true);
+  assert.equal(paramNode.children.length, 2);
+  assert.equal(paramNode.children[0].aggregate, undefined);
+  assert.equal(paramNode.children[0].deaggregated, true);
+  assert.equal(paramNode.children[1].sequenceIndex, undefined);
+
+  // Nested symbolic argument to a context function: f: nat -> nat |- f (f 0 + 1)
+  const nestedTerm = typingJudgmentToTypedTerm(parseTypingJudgment("f: nat -> nat |- f (f 0 + 1)"));
+  const [nestedTree] = strategyTreesFromTerm(nestedTerm);
+  const nestedSeq = nestedTree.sequence;
+  assert.equal(nestedSeq.length, 6);
+  assert.deepEqual(nestedSeq[1].label, { kind: "literal", value: 0 });
+  assert.deepEqual(nestedSeq[3].label, { kind: "add", left: nestedSeq[2].label, right: { kind: "literal", value: 1 } });
+  assert.deepEqual(nestedSeq[5].label, nestedSeq[4].label);
 });

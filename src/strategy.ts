@@ -1,7 +1,7 @@
 import type { TermNode, TypeNode, TypingJudgment, ContextNode, FunctionType, ProductType } from "./parser.ts";
 import * as d3 from "d3";
 import {
-    type ArenaTree, type Arena, type ArenaPath, type ArenaString, type ArenaPathIndex, type Label,
+    type ArenaTree, type Arena, type ArenaPath, type ArenaString, type ArenaPathIndex, type Label, type NatVarLabel,
     type EdgePoint, type HeaderToken, type RoutedEdgeGeometry,
     arenaEdgeLine, arenaFromType, arenaRegionPath, arenaToTree,
     estimateHeaderTokenWidth, layoutArenaColumns, newVar, renderArenaHeaderTokens,
@@ -278,6 +278,7 @@ function sequenceMoveKeys(sequence: readonly SequenceNode[]): string[] {
                 return [label.kind, id];
             }
             case "pair": return [label.kind, canonicalLabelKey(label.left), canonicalLabelKey(label.right)];
+            case "add": return [label.kind, canonicalLabelKey(label.left), canonicalLabelKey(label.right)];
         }
     };
     return sequence.map(({ node, label, back_edge, copyPath }) =>
@@ -357,7 +358,7 @@ export function strategyFromTerm(typedTerm: TypedTerm): Strategy {
         case "Application":
             return strategyFromApplication(typedTerm as applicationTerm);
         case "Addition":
-            throw new Error("TODO");
+            return strategyFromAddition(typedTerm as additionTerm);
         default:
             return assertNever(term);
     }
@@ -365,6 +366,7 @@ export function strategyFromTerm(typedTerm: TypedTerm): Strategy {
 
 export type applicationTerm = TypedTerm & { term: { kind: "Application" } };
 export type lambdaTerm = TypedTerm & { term: { kind: "Lambda" } };
+export type additionTerm = TypedTerm & { term: { kind: "Addition" } };
 
 export function mapSameArenas(arena1: ArenaTree, arena2: ArenaTree): Map<ArenaTree, ArenaTree> {
     const mapping = new Map<ArenaTree, ArenaTree>();
@@ -408,6 +410,25 @@ export function recurseLambdaTerm(typedLambdaTerm: lambdaTerm): TypedTerm {
     const newContext: Context = [...typedLambdaTerm.context, [typedLambdaTerm.term.parameter, typedLambdaTerm.term.parameterType]];
     const newContextType = contextToType(newContext);
     return { context: newContext, contextType: newContextType, term: newTerm, type: newType };
+}
+
+// [[ .. |- a + b : nat ]] --> [[ .. |- a : nat ]], [[ .. |- b : nat ]]
+export function recurseAddition(typedAdditionTerm: additionTerm): [TypedTerm, TypedTerm] {
+    const natType: Type = { kind: "NatType" };
+    return [
+        {
+            context: typedAdditionTerm.context,
+            contextType: typedAdditionTerm.contextType,
+            term: typedAdditionTerm.term.left,
+            type: natType,
+        },
+        {
+            context: typedAdditionTerm.context,
+            contextType: typedAdditionTerm.contextType,
+            term: typedAdditionTerm.term.right,
+            type: natType,
+        },
+    ];
 }
 
 // === Legality ===
@@ -632,6 +653,15 @@ function strategyFromApplication(typedApplicationTerm: applicationTerm): Strateg
     const pairedStrategy = pairStrategy(calleeStrategy, argStrategy);
     const evalStrat = evalStrategyFromTypes(argTerm.type, typedApplicationTerm.type);
     return composeStrategy(pairedStrategy, evalStrat);
+}
+
+// [[ .. |- a + b : nat ]] = <<[[ .. |- a ]], [[ .. |- b ]]>>_l ; PLUS
+function strategyFromAddition(typedAdditionTerm: additionTerm): Strategy {
+    const [leftTerm, rightTerm] = recurseAddition(typedAdditionTerm);
+    const leftStrategy = strategyFromTerm(leftTerm);
+    const rightStrategy = strategyFromTerm(rightTerm);
+    const pairedStrategy = pairStrategy(leftStrategy, rightStrategy);
+    return composeStrategy(pairedStrategy, plusStrategy());
 }
 
 function cloneArenaTree(
@@ -1318,6 +1348,65 @@ export function evalStrategy(contextArena: ArenaTree, resultArena: ArenaTree): S
     };
 }
 
+function addLabels(left: Label, right: Label): Label {
+    const vars: NatVarLabel[] = [];
+    let constant = 0;
+
+    const collect = (label: Label): void => {
+        switch (label.kind) {
+            case "literal":
+                constant += label.value;
+                return;
+            case "natVar":
+                vars.push(label);
+                return;
+            case "add":
+                collect(label.left);
+                collect(label.right);
+                return;
+            default:
+                throw new Error(`Expected numeric label in PLUS strategy, got ${label.kind}.`);
+        }
+    };
+
+    collect(left);
+    collect(right);
+
+    if (vars.length === 0) {
+        return { kind: "literal", value: constant };
+    }
+    let result: Label = vars[0];
+    for (let i = 1; i < vars.length; i++) {
+        result = { kind: "add", left: result, right: vars[i] };
+    }
+    if (constant !== 0) {
+        result = { kind: "add", left: result, right: { kind: "literal", value: constant } };
+    }
+    return result;
+}
+
+// First-order addition strategy PLUS : Nat x Nat -> Nat.
+// Responds to the initial pair move <m, n> with the initial answer m + n.
+export function plusStrategy(): Strategy {
+    const natType: Type = { kind: "NatType" };
+    const contextArena = typeToArenaTree({ kind: "ProductType", left: natType, right: natType }, "param");
+    const resultArena = typeToArenaTree(natType, "result");
+    return {
+        contextArena,
+        resultArena,
+        respond(oddPlay) {
+            const initLabel = oddPlay[0].label;
+            if (initLabel.kind !== "pair") {
+                throw new Error(`Expected pair label for initial PLUS context move, got ${initLabel.kind}.`);
+            }
+            return {
+                label: addLabels(initLabel.left, initLabel.right),
+                node: resultArena,
+            };
+        },
+    };
+}
+
 // Strategy composition: combines `first` on A -> B and `second` on B -> C
 // into a strategy on A -> C by simulating parallel interaction across B and hiding B, where:
 //   A = outer context (external), B = intermediate boundary (hidden), C = outer result (external).
@@ -1610,6 +1699,12 @@ function freshenLabel(label: Label): Label {
                 left: freshenLabel(label.left),
                 right: freshenLabel(label.right),
             };
+        case "add":
+            return {
+                kind: "add",
+                left: freshenLabel(label.left),
+                right: freshenLabel(label.right),
+            };
         default:
             return assertNever(label);
     }
@@ -1702,7 +1797,8 @@ export function pairCopyPaths(copyPath1: CopyPath | undefined, copyPath2: CopyPa
 }
 
 export function hasAnyNat(label: Label): boolean {
-    return label.kind === "natVar" || (label.kind === "pair" && (hasAnyNat(label.left) || hasAnyNat(label.right)));
+    return label.kind === "natVar" ||
+        ((label.kind === "pair" || label.kind === "add") && (hasAnyNat(label.left) || hasAnyNat(label.right)));
 }
 
 export function projectLabel(label: Label, path: ArenaPath): Label {
@@ -1875,6 +1971,7 @@ function hasFreeNat(label: Label, boundVars: ReadonlyMap<VarIndex, number>): boo
         case "natVar":
             return !boundVars.has(label.index);
         case "pair":
+        case "add":
             return hasFreeNat(label.left, boundVars) || hasFreeNat(label.right, boundVars);
         default:
             return assertNever(label);
@@ -1882,7 +1979,8 @@ function hasFreeNat(label: Label, boundVars: ReadonlyMap<VarIndex, number>): boo
 }
 
 // True iff `playedLabel` selects a strictly more specific value than `arenaLabel` —
-// either a concrete literal (`5`) or a bound/copied variable (`n_0`) where the arena has a free `Nat`.
+// either a concrete literal (`5`), a bound/copied variable (`n_0`), or a sum (`n_0 + 1`)
+// where the arena has a free `Nat`.
 function isMoreSpecific(
     playedLabel: Label,
     arenaLabel: Label,
@@ -1890,6 +1988,7 @@ function isMoreSpecific(
 ): boolean {
     if (arenaLabel.kind === "natVar") {
         return playedLabel.kind === "literal" ||
+            playedLabel.kind === "add" ||
             (playedLabel.kind === "natVar" && boundVars.has(playedLabel.index));
     }
     if (playedLabel.kind === "pair" && arenaLabel.kind === "pair") {
@@ -1908,6 +2007,7 @@ function collectLabelVars(label: Label, vars: Set<VarIndex>): void {
             vars.add(label.index);
             return;
         case "pair":
+        case "add":
             collectLabelVars(label.left, vars);
             collectLabelVars(label.right, vars);
             return;
@@ -1930,6 +2030,12 @@ function freshenUnusedLabel(label: Label, usedVars: Set<VarIndex>): Label {
         case "pair":
             return {
                 kind: "pair",
+                left: freshenUnusedLabel(label.left, usedVars),
+                right: freshenUnusedLabel(label.right, usedVars),
+            };
+        case "add":
+            return {
+                kind: "add",
                 left: freshenUnusedLabel(label.left, usedVars),
                 right: freshenUnusedLabel(label.right, usedVars),
             };

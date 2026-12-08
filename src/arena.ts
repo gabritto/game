@@ -62,7 +62,13 @@ export type PairLabel = {
     right: Label,
 }
 
-export type Label = UnitLabel | LiteralLabel | NatVarLabel | PairLabel;
+export type AddLabel = {
+    kind: "add",
+    left: Label,
+    right: Label,
+}
+
+export type Label = UnitLabel | LiteralLabel | NatVarLabel | PairLabel | AddLabel;
 
 export type LiteralValue = number;
 
@@ -481,6 +487,12 @@ export function getLabelParts(label: Label): ArenaLabelPart[] {
                 { text: ", " },
                 ...getLabelParts(label.right),
                 { text: ">" },
+            ];
+        case "add":
+            return [
+                ...getLabelParts(label.left),
+                { text: " + " },
+                ...getLabelParts(label.right),
             ];
         default:
             return assertNever(label);
