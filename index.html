@@ -5,6 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Game Semantics</title>
         <link rel="stylesheet" href="/src/syntax-input.css">
+        <link rel="stylesheet" href="/src/buttons.css">
         <style>
             body {
                 margin: 24px;
@@ -43,12 +44,32 @@
             }
 
             .embedded-vis {
-                margin: 16px 0;
-                overflow-x: auto;
+                margin: 20px 0;
+                line-height: normal;
             }
 
-            .embedded-vis > svg {
+            .embedded-vis .vis-form {
+                max-width: 800px;
+            }
+
+            .embedded-vis .vis-output {
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+                margin-top: 12px;
+            }
+
+            .embedded-vis .vis-output:empty {
+                display: none;
+            }
+
+            .explainer-figure {
+                margin: 20px 0;
+            }
+
+            .explainer-figure > svg {
                 display: block;
+                margin: 0 auto;
             }
 
             .katex-display.has-justification-pointers {

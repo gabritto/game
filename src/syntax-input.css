@@ -1,3 +1,9 @@
+.syntax-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
 .syntax-field {
     --input-padding: 8px;
     --input-border-width: 2px;
@@ -7,6 +13,7 @@
     min-width: 0;
     background: Field;
     font-size: var(--syntax-font-size);
+    line-height: normal;
 }
 
 .syntax-field > input {
@@ -40,4 +47,28 @@
 
 .syntax-highlight .arena-highlight {
     padding: 0;
+}
+
+.syntax-error {
+    margin: 8px 0 0;
+    color: #b42318;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.syntax-output {
+    max-width: 800px;
+    margin: 0;
+    font-size: var(--syntax-font-size);
+    overflow-wrap: anywhere;
+}
+
+.arena-graph,
+.strategy-sequences {
+    overflow-x: auto;
+}
+
+.arena-graph > svg,
+.strategy-sequences > svg {
+    display: block;
 }

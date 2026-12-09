@@ -42,6 +42,7 @@
 ## Misc
 - [x] Get rid of interleavings page
 - [] Use Abramsky & McCusker's equivalent presentation of CBV game semantics instead of Honda's
+- [] Short mode for strategies: just justified sequences
 
 ## Tasks
 TODO: define arena, define type, define term, define moves, define context, typing judgments.

@@ -1,8 +1,7 @@
 import "katex/dist/katex.min.css";
-import { arenaFromType, arenaToStringAndTree, indexArenaStringPaths, visArena } from "./arena.js";
 import explainerHtml from "./explainer.md";
-import { parseType, parseTypingJudgment } from "./parser.js";
-import { typingJudgmentToTypedTerm, visStrategy } from "./strategy.js";
+import { visArrowConstruction } from "./explainer-figures.js";
+import { mountArenaVisualizer, mountStrategyVisualizer } from "./visualizer-widgets.js";
 
 const container = document.getElementById("explainer");
 if (!container) {
@@ -11,22 +10,28 @@ if (!container) {
 
 container.innerHTML = explainerHtml;
 
+const explainerFigures: Record<string, () => SVGSVGElement> = {
+    "arrow-construction": visArrowConstruction,
+};
+
+for (const host of container.querySelectorAll<HTMLElement>("[data-figure]")) {
+    const name = host.dataset.figure;
+    const render = name ? explainerFigures[name] : undefined;
+    if (!render) continue;
+    host.classList.add("explainer-figure");
+    host.replaceChildren(render());
+}
+
 for (const host of container.querySelectorAll<HTMLElement>("[data-arena]")) {
     const source = host.dataset.arena;
     if (!source) continue;
-    const arena = arenaFromType(parseType(source));
-    const { arenaString, arenaTree } = arenaToStringAndTree(arena);
-    const paths = indexArenaStringPaths(arenaString);
-    host.classList.add("embedded-vis");
-    host.replaceChildren(visArena(arena, arenaTree, arenaString, paths));
+    mountArenaVisualizer(host, { initialValue: source, showTitles: false });
 }
 
 for (const host of container.querySelectorAll<HTMLElement>("[data-strategy]")) {
     const source = host.dataset.strategy;
     if (!source) continue;
-    const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(source));
-    host.classList.add("embedded-vis");
-    host.replaceChildren(visStrategy(typedTerm));
+    mountStrategyVisualizer(host, { initialValue: source, showTitles: false });
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
