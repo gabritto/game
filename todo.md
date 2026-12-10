@@ -42,7 +42,8 @@
 ## Misc
 - [x] Get rid of interleavings page
 - [] Use Abramsky & McCusker's equivalent presentation of CBV game semantics instead of Honda's
-- [] Short mode for strategies: just justified sequences
+- [] Short mode for strategies: just justified sequences?
+- [] Adapt Q/A of Honda and: construct arena A -> B and have strategies inhabit it; make initial context move be a Question; see Murkowski intro paper
 
 ## Tasks
 TODO: define arena, define type, define term, define moves, define context, typing judgments.

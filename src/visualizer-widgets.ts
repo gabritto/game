@@ -8,15 +8,7 @@ export type VisualizerBindings = {
     highlight: HTMLElement;
     errorMessage: HTMLElement;
     output: HTMLElement;
-    showTitles?: boolean;
-    showSyntax?: boolean;
     syntaxId?: string;
-};
-
-export type MountVisualizerOptions = {
-    initialValue: string;
-    showTitles?: boolean;
-    showSyntax?: boolean;
 };
 
 let nextWidgetId = 1;
@@ -26,7 +18,6 @@ function createVisualizerShell(options: {
     labelText: string;
     buttonText: string;
     initialValue: string;
-    showTitles: boolean;
 }) {
     const widgetId = nextWidgetId++;
     const inputId = `vis-input-${widgetId}`;
@@ -34,13 +25,6 @@ function createVisualizerShell(options: {
 
     const form = document.createElement("form");
     form.className = "vis-form";
-
-    if (options.showTitles) {
-        const label = document.createElement("label");
-        label.htmlFor = inputId;
-        label.textContent = options.labelText;
-        form.append(label);
-    }
 
     const controls = document.createElement("div");
     controls.className = "syntax-controls";
@@ -60,10 +44,8 @@ function createVisualizerShell(options: {
     input.required = true;
     input.autocomplete = "off";
     input.spellcheck = false;
+    input.setAttribute("aria-label", options.labelText);
     input.setAttribute("aria-describedby", errorId);
-    if (!options.showTitles) {
-        input.setAttribute("aria-label", options.labelText);
-    }
 
     syntaxField.append(highlight, input);
 
@@ -87,8 +69,16 @@ function createVisualizerShell(options: {
     return { form, input, highlight, errorMessage, output };
 }
 
+function createErrorBanner(error: unknown): HTMLPreElement {
+    const errorMessage = document.createElement("pre");
+    errorMessage.className = "syntax-error";
+    errorMessage.setAttribute("role", "alert");
+    errorMessage.textContent = error instanceof Error ? error.message : String(error);
+    return errorMessage;
+}
+
 export function bindArenaVisualizer(options: VisualizerBindings): void {
-    const { form, input, highlight, errorMessage, output, showTitles = true, showSyntax = true, syntaxId } = options;
+    const { form, input, highlight, errorMessage, output } = options;
 
     const renderArena = () => {
         try {
@@ -98,31 +88,10 @@ export function bindArenaVisualizer(options: VisualizerBindings): void {
             const { arenaString, arenaTree } = arenaToStringAndTree(arena);
             const paths = indexArenaStringPaths(arenaString);
 
-            const children: Node[] = [];
-            if (showSyntax) {
-                if (showTitles) {
-                    const syntaxTitle = document.createElement("h2");
-                    syntaxTitle.textContent = "Arena syntax";
-                    children.push(syntaxTitle);
-                }
-                const syntax = document.createElement("p");
-                syntax.className = "syntax-output";
-                if (syntaxId) syntax.id = syntaxId;
-                syntax.append(renderSyntaxParts(arenaString, paths));
-                children.push(syntax);
-            }
-
-            if (showTitles) {
-                const graphTitle = document.createElement("h2");
-                graphTitle.textContent = "Arena graph";
-                children.push(graphTitle);
-            }
             const graph = document.createElement("div");
             graph.className = "arena-graph";
-            graph.append(visArena(arena, arenaTree, arenaString, paths));
-            children.push(graph);
-
-            output.replaceChildren(...children);
+            graph.append(visArena(arena, arenaTree, arenaString, paths, false));
+            output.replaceChildren(graph);
 
             const matchedText = type.sourceString ?? source;
             const start = source.indexOf(matchedText);
@@ -155,7 +124,7 @@ export function bindArenaVisualizer(options: VisualizerBindings): void {
 }
 
 export function bindStrategyVisualizer(options: VisualizerBindings): void {
-    const { form, input, highlight, errorMessage, output, showTitles = true, showSyntax = true, syntaxId } = options;
+    const { form, input, highlight, errorMessage, output, syntaxId } = options;
 
     const renderStrategy = () => {
         highlight.replaceChildren();
@@ -169,37 +138,22 @@ export function bindStrategyVisualizer(options: VisualizerBindings): void {
             highlight.append(renderSyntaxParts(typingJudgmentToStringParts(judgment, source), paths));
             highlight.scrollLeft = input.scrollLeft;
 
-            const children: Node[] = [];
-            if (showSyntax) {
-                if (showTitles) {
-                    const syntaxTitle = document.createElement("h2");
-                    syntaxTitle.textContent = "Strategy syntax";
-                    children.push(syntaxTitle);
-                }
-                const syntax = document.createElement("p");
-                syntax.className = "syntax-output";
-                if (syntaxId) syntax.id = syntaxId;
-                syntax.append(renderSyntaxParts([
-                    ...typedTermToStrategyString(typedTerm),
-                    { string: " : " },
-                    ...from,
-                    { string: " \u{2192} " },
-                    ...to,
-                ], paths));
-                children.push(syntax);
-            }
+            const syntax = document.createElement("p");
+            syntax.className = "syntax-output";
+            if (syntaxId) syntax.id = syntaxId;
+            syntax.append(renderSyntaxParts([
+                ...typedTermToStrategyString(typedTerm),
+                { string: " : " },
+                ...from,
+                { string: " \u{2192} " },
+                ...to,
+            ], paths));
 
-            if (showTitles) {
-                const sequencesTitle = document.createElement("h2");
-                sequencesTitle.textContent = "Strategy sequences";
-                children.push(sequencesTitle);
-            }
             const sequences = document.createElement("div");
             sequences.className = "strategy-sequences";
             sequences.append(visStrategy(typedTerm, paths));
-            children.push(sequences);
 
-            output.replaceChildren(...children);
+            output.replaceChildren(syntax, sequences);
             input.removeAttribute("aria-invalid");
             errorMessage.textContent = "";
             errorMessage.hidden = true;
@@ -221,32 +175,84 @@ export function bindStrategyVisualizer(options: VisualizerBindings): void {
     renderStrategy();
 }
 
-export function mountArenaVisualizer(host: HTMLElement, options: MountVisualizerOptions): void {
-    const showTitles = options.showTitles ?? false;
-    const showSyntax = options.showSyntax ?? showTitles;
+export function mountArenaVisualizer(host: HTMLElement, source: string, isStatic = false): void {
+    host.classList.add("embedded-vis", "embedded-arena");
+    if (isStatic) {
+        host.classList.add("embedded-static");
+        try {
+            const type = parseType(source);
+            const arena = arenaFromType(type);
+            const { arenaString, arenaTree } = arenaToStringAndTree(arena);
+            const paths = indexArenaStringPaths(arenaString);
+            const graph = document.createElement("div");
+            graph.className = "arena-graph";
+            graph.append(visArena(arena, arenaTree, arenaString, paths, true));
+            host.replaceChildren(graph);
+        } catch (error) {
+            host.replaceChildren(createErrorBanner(error));
+        }
+        return;
+    }
+
     const shell = createVisualizerShell({
         inputName: "type",
         labelText: "Type syntax",
         buttonText: "Build Arena",
-        initialValue: options.initialValue,
-        showTitles,
+        initialValue: source,
     });
-    host.classList.add("embedded-vis", "embedded-arena");
     host.replaceChildren(shell.form, shell.output);
-    bindArenaVisualizer({ ...shell, showTitles, showSyntax });
+    bindArenaVisualizer(shell);
 }
 
-export function mountStrategyVisualizer(host: HTMLElement, options: MountVisualizerOptions): void {
-    const showTitles = options.showTitles ?? false;
-    const showSyntax = options.showSyntax ?? true;
+export function mountStrategyVisualizer(host: HTMLElement, source: string, isStatic = false): void {
+    host.classList.add("embedded-vis", "embedded-strategy");
+    if (isStatic) {
+        host.classList.add("embedded-static");
+        try {
+            const judgment = parseTypingJudgment(source);
+            const typedTerm = typingJudgmentToTypedTerm(judgment);
+            const [from, to] = arenaStrings(typedTerm);
+            const paths = indexArenaStringPaths([...from, ...to]);
+
+            const grid = document.createElement("div");
+            grid.className = "vis-static-grid";
+
+            const syntaxTitle = document.createElement("div");
+            syntaxTitle.className = "vis-side-title";
+            syntaxTitle.textContent = "Strategy syntax";
+
+            const syntax = document.createElement("p");
+            syntax.className = "syntax-output";
+            syntax.append(renderSyntaxParts([
+                ...typedTermToStrategyString(typedTerm),
+                { string: " : " },
+                ...from,
+                { string: " \u{2192} " },
+                ...to,
+            ], paths));
+
+            const sequencesTitle = document.createElement("div");
+            sequencesTitle.className = "vis-side-title vis-side-title-graph";
+            sequencesTitle.textContent = "Strategy sequences";
+
+            const sequences = document.createElement("div");
+            sequences.className = "strategy-sequences";
+            sequences.append(visStrategy(typedTerm, paths));
+
+            grid.append(syntaxTitle, syntax, sequencesTitle, sequences);
+            host.replaceChildren(grid);
+        } catch (error) {
+            host.replaceChildren(createErrorBanner(error));
+        }
+        return;
+    }
+
     const shell = createVisualizerShell({
         inputName: "term",
         labelText: "Well-typed term syntax",
         buttonText: "Build Strategy",
-        initialValue: options.initialValue,
-        showTitles,
+        initialValue: source,
     });
-    host.classList.add("embedded-vis", "embedded-strategy");
     host.replaceChildren(shell.form, shell.output);
-    bindStrategyVisualizer({ ...shell, showTitles, showSyntax });
+    bindStrategyVisualizer(shell);
 }

@@ -42,6 +42,7 @@ function drawMathSymbol(
     y: number,
     base: string,
     options: {
+        prime?: boolean;
         subscript?: string;
         overline?: boolean;
         fontSize?: number;
@@ -52,6 +53,7 @@ function drawMathSymbol(
     },
 ): void {
     const {
+        prime = false,
         subscript,
         overline = false,
         fontSize = 14,
@@ -73,6 +75,12 @@ function drawMathSymbol(
     text.append("tspan")
         .attr("font-style", italic ? "italic" : "normal")
         .text(base);
+
+    if (prime) {
+        text.append("tspan")
+            .attr("font-style", "normal")
+            .text("\u2032");
+    }
 
     if (subscript !== undefined) {
         text.append("tspan")
@@ -108,7 +116,7 @@ function drawRootNode(
     op: OP,
     radius: number,
     fontFamily: string,
-    label?: { base: string; subscript?: string; italic?: boolean; fontSize?: number },
+    label?: { base: string; prime?: boolean; subscript?: string; italic?: boolean; fontSize?: number },
 ): void {
     const stroke = visConfig.playerColors[op];
     const g = parent.append("g")
@@ -133,12 +141,130 @@ function drawRootNode(
 
     if (label) {
         drawMathSymbol(g, 0, label.subscript ? -1 : 0, label.base, {
+            prime: label.prime,
             subscript: label.subscript,
             italic: label.italic ?? true,
             fontSize: label.fontSize ?? 13,
             fontFamily,
         });
     }
+}
+
+function drawSubtreeTrapezoid(
+    parent: d3.Selection<SVGGElement, undefined, null, undefined>,
+    cx: number,
+    topY: number,
+    topHalfW: number,
+    bottomHalfW: number,
+    height: number,
+    fill: string,
+    stroke: string,
+): void {
+    const rTop = 3;
+    const rBot = 5;
+    const txL = cx - topHalfW;
+    const txR = cx + topHalfW;
+    const bxL = cx - bottomHalfW;
+    const bxR = cx + bottomHalfW;
+    const by = topY + height;
+    const sideDx = bottomHalfW - topHalfW;
+    const sideLen = Math.hypot(sideDx, height) || 1;
+    const uxR = sideDx / sideLen;
+    const uy = height / sideLen;
+    const uxL = -uxR;
+
+    const d = [
+        `M${txL + rTop},${topY}`,
+        `L${txR - rTop},${topY}`,
+        `Q${txR},${topY} ${txR + uxR * rTop},${topY + uy * rTop}`,
+        `L${bxR - uxR * rBot},${by - uy * rBot}`,
+        `Q${bxR},${by} ${bxR - rBot},${by}`,
+        `L${bxL + rBot},${by}`,
+        `Q${bxL},${by} ${bxL - uxL * rBot},${by - uy * rBot}`,
+        `L${txL + uxL * rTop},${topY + uy * rTop}`,
+        `Q${txL},${topY} ${txL + rTop},${topY}`,
+        "Z",
+    ].join(" ");
+
+    parent.append("path")
+        .attr("d", d)
+        .attr("fill", fill)
+        .attr("stroke", stroke)
+        .attr("stroke-width", 1.35)
+        .attr("stroke-linejoin", "round");
+}
+
+function drawPairRootNode(
+    parent: d3.Selection<SVGGElement, undefined, null, undefined>,
+    x: number,
+    y: number,
+    radius: number,
+    iSub: string,
+    jSub: string,
+    fontFamily: string,
+): void {
+    const stroke = visConfig.playerColors.proponent;
+    const g = parent.append("g")
+        .attr("transform", `translate(${x},${y})`);
+
+    g.append("circle")
+        .attr("r", radius)
+        .attr("fill", "#fff")
+        .attr("stroke", stroke)
+        .attr("stroke-width", visConfig.nodeStrokeWidth);
+
+    const fontSize = 10.5;
+    const subShift = fontSize * 0.25;
+    const text = g.append("text")
+        .attr("x", 0)
+        .attr("y", -0.5)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "middle")
+        .attr("font-family", fontFamily)
+        .attr("font-size", fontSize)
+        .attr("fill", "#111");
+
+    text.append("tspan").text("\u27E8");
+    text.append("tspan").attr("font-style", "italic").text("m");
+    text.append("tspan").attr("font-size", "72%").attr("dy", subShift).text(iSub);
+    text.append("tspan").attr("dy", -subShift).text(", ");
+    text.append("tspan").attr("font-style", "italic").text("m");
+    text.append("tspan").text("\u2032");
+    text.append("tspan").attr("font-size", "72%").attr("dy", subShift).text(jSub);
+    text.append("tspan").attr("dy", -subShift).text("\u27E9");
+}
+
+function drawMinusRootLabel(
+    parent: d3.Selection<SVGGElement, undefined, null, undefined>,
+    x: number,
+    y: number,
+    arenaBase: string,
+    arenaSub: string,
+    rootBase: string,
+    rootPrime: boolean,
+    rootSub: string,
+    fontFamily: string,
+    fontSize = 11.5,
+): void {
+    const subShift = fontSize * 0.25;
+    const text = parent.append("text")
+        .attr("x", x)
+        .attr("y", y)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "middle")
+        .attr("font-family", fontFamily)
+        .attr("font-size", fontSize)
+        .attr("fill", "#111");
+
+    text.append("tspan").attr("font-style", "italic").text(arenaBase);
+    text.append("tspan").attr("font-size", "72%").attr("dy", subShift).text(arenaSub);
+    text.append("tspan").attr("dy", -subShift).text(" \u2216 {");
+    text.append("tspan").attr("font-style", "italic").text(rootBase);
+    if (rootPrime) {
+        text.append("tspan").text("\u2032");
+    }
+    text.append("tspan").attr("font-size", "72%").attr("dy", subShift).text(rootSub);
+    text.append("tspan").attr("dy", -subShift).text("}");
 }
 
 function drawTitleWithPills(
@@ -580,6 +706,298 @@ export function visArrowConstruction(): SVGSVGElement {
         .attr("y", 0)
         .attr("dominant-baseline", "central")
         .text(": O\u2013P labels reversed");
+
+    return svg.node()!;
+}
+
+// Static schematic figure illustrating Honda & Yoshida's two-step tree construction of A ⊗ B:
+//   - Top row: input arenas A (forest A₁, A₂, … with PA roots m₁, m₂, …) and B (forest B₁, B₂, … with PA roots m′₁, m′₂, …).
+//   - Bottom row: forest A ⊗ B of trees Cᵢ,ⱼ (one per pair (mᵢ, m′ⱼ)), each formed by pairing the two
+//     roots into a single PA root ⟨mᵢ, m′ⱼ⟩ enabling all subtrees of Aᵢ \ {mᵢ} and Bⱼ \ {m′ⱼ}.
+export function visTensorConstruction(): SVGSVGElement {
+    const fontFamily = getComputedStyle(document.body).fontFamily;
+    const colA = getArenaColor(1);
+    const colB = getArenaColor(2);
+    const strokeA = d3.interpolateRgb("#444", colA)(0.45);
+    const strokeB = d3.interpolateRgb("#444", colB)(0.45);
+    const { proponent: proponentColor } = visConfig.playerColors;
+
+    const width = 640;
+    const height = 576;
+    const figId = nextFigureId++;
+    const arrowId = `tensor-fig-head-${figId}`;
+
+    const svg = d3.create("svg")
+        .attr("viewBox", `0 0 ${width} ${height}`)
+        .attr("width", width)
+        .attr("height", height)
+        .attr("role", "img")
+        .attr("aria-label", "Construction of tensor product arena A tensor B from the component trees of arenas A and B")
+        .style("max-width", "100%")
+        .style("height", "auto");
+
+    const defs = svg.append("defs");
+    defs.append("marker")
+        .attr("id", arrowId)
+        .attr("viewBox", "0 -5 10 10")
+        .attr("refX", 8.8)
+        .attr("refY", 0)
+        .attr("markerWidth", 7.5)
+        .attr("markerHeight", 7.5)
+        .attr("markerUnits", "userSpaceOnUse")
+        .attr("orient", "auto")
+        .append("path")
+        .attr("d", "M0,-4L10,0L0,4Z")
+        .attr("fill", "#222");
+
+    const root = svg.append("g");
+
+    // === Top row: Input arenas A and B ===
+    const topGroup = root.append("g").attr("class", "figure-inputs");
+    const topRootR = 15;
+
+    // Arena A panel
+    drawTitleWithPills(topGroup, 152, 22, [
+        { text: "Arena", width: 46 },
+        { text: " ", width: 5 },
+        { text: "A", fill: colA, italic: true, width: 22 },
+    ], fontFamily);
+
+    for (const tree of [{ x: 84, sub: "1" }, { x: 162, sub: "2" }]) {
+        drawSubtreeTriangle(topGroup, tree.x, 62, 25, 62, colA, strokeA);
+        drawRootNode(topGroup, tree.x, 62, "answer", "proponent", topRootR, fontFamily, {
+            base: "m",
+            subscript: tree.sub,
+            fontSize: 12.5,
+        });
+        drawMathSymbol(topGroup, tree.x, 106, "A", { subscript: tree.sub, fontSize: 14, fontFamily });
+    }
+    topGroup.append("text")
+        .attr("x", 56)
+        .attr("y", 56)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "end")
+        .attr("font-family", fontFamily)
+        .attr("font-size", 11)
+        .attr("fill", proponentColor)
+        .text("PA");
+    topGroup.append("text")
+        .attr("x", 220)
+        .attr("y", 96)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "middle")
+        .attr("font-family", fontFamily)
+        .attr("font-size", 20)
+        .attr("fill", "#666")
+        .text("\u2026");
+
+    // Arena B panel
+    drawTitleWithPills(topGroup, 482, 22, [
+        { text: "Arena", width: 46 },
+        { text: " ", width: 5 },
+        { text: "B", fill: colB, italic: true, width: 22 },
+    ], fontFamily);
+
+    for (const tree of [{ x: 414, sub: "1" }, { x: 492, sub: "2" }]) {
+        drawSubtreeTriangle(topGroup, tree.x, 62, 25, 62, colB, strokeB);
+        drawRootNode(topGroup, tree.x, 62, "answer", "proponent", topRootR, fontFamily, {
+            base: "m",
+            prime: true,
+            subscript: tree.sub,
+            fontSize: 12.5,
+        });
+        drawMathSymbol(topGroup, tree.x, 106, "B", { subscript: tree.sub, fontSize: 14, fontFamily });
+    }
+    topGroup.append("text")
+        .attr("x", 386)
+        .attr("y", 56)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "end")
+        .attr("font-family", fontFamily)
+        .attr("font-size", 11)
+        .attr("fill", proponentColor)
+        .text("PA");
+    topGroup.append("text")
+        .attr("x", 550)
+        .attr("y", 96)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "middle")
+        .attr("font-family", fontFamily)
+        .attr("font-size", 20)
+        .attr("fill", "#666")
+        .text("\u2026");
+
+    // Downward construction arrow
+    root.append("line")
+        .attr("x1", 320)
+        .attr("x2", 320)
+        .attr("y1", 134)
+        .attr("y2", 158)
+        .attr("stroke", "#555")
+        .attr("stroke-width", 1.8)
+        .attr("marker-end", `url(#${arrowId})`);
+
+    // === Bottom section: Constructed Arena A ⊗ B (forest of C_{i,j} trees) ===
+    const resultGroup = root.append("g").attr("class", "figure-result");
+
+    drawTitleWithPills(resultGroup, 320, 180, [
+        { text: "Arena", width: 46 },
+        { text: " ", width: 5 },
+        { text: "A", fill: colA, italic: true, width: 22 },
+        { text: " \u2297 ", width: 26 },
+        { text: "B", fill: colB, italic: true, width: 22 },
+    ], fontFamily);
+
+    const boxW = 246;
+    const boxH = 144;
+    const pairR = 26;
+    const cols = [
+        { j: "1", left: 24 },
+        { j: "2", left: 292 },
+    ];
+    const rows = [
+        { i: "1", top: 202 },
+        { i: "2", top: 362 },
+    ];
+
+    for (const row of rows) {
+        for (const col of cols) {
+            const cijGroup = resultGroup.append("g").attr("class", `figure-c-${row.i}-${col.j}`);
+            const boxLeft = col.left;
+            const boxTop = row.top;
+            const cx = boxLeft + boxW / 2;
+            const rootY = boxTop + 36;
+            const trapTopY = rootY + 46;
+            const trapH = 48;
+            const leftX = cx - 54;
+            const rightX = cx + 54;
+
+            // Dashed grouping box for C_{i,j}
+            cijGroup.append("rect")
+                .attr("x", boxLeft)
+                .attr("y", boxTop)
+                .attr("width", boxW)
+                .attr("height", boxH)
+                .attr("rx", 10)
+                .attr("fill", "#fafafa")
+                .attr("fill-opacity", 0.55)
+                .attr("stroke", "#888")
+                .attr("stroke-width", 1.25)
+                .attr("stroke-dasharray", "5 4");
+
+            drawMathSymbol(cijGroup, boxLeft + boxW - 12, boxTop + 15, "C", {
+                subscript: `${row.i},${col.j}`,
+                fontSize: 13,
+                fill: "#444",
+                anchor: "end",
+                fontFamily,
+            });
+
+            // Stripped subtrees A_i \ {m_i} (left) and B_j \ {m'_j} (right)
+            drawSubtreeTrapezoid(cijGroup, leftX, trapTopY, 20, 44, trapH, colA, strokeA);
+            drawMinusRootLabel(cijGroup, leftX, trapTopY + 27, "A", row.i, "m", false, row.i, fontFamily);
+
+            drawSubtreeTrapezoid(cijGroup, rightX, trapTopY, 20, 44, trapH, colB, strokeB);
+            drawMinusRootLabel(cijGroup, rightX, trapTopY + 27, "B", col.j, "m", true, col.j, fontFamily);
+
+            // Enabling edges from ⟨m_i, m'_j⟩ to children of m_i in A_i and children of m'_j in B_j
+            const edgeTargets = [
+                leftX - 10,
+                leftX + 10,
+                rightX - 10,
+                rightX + 10,
+            ];
+            for (const tx of edgeTargets) {
+                const dx = tx - cx;
+                const dy = trapTopY - rootY;
+                const dist = Math.hypot(dx, dy) || 1;
+                const ux = dx / dist;
+                const uy = dy / dist;
+                cijGroup.append("path")
+                    .attr("d", `M${cx + ux * pairR},${rootY + uy * pairR}L${tx},${trapTopY - 1}`)
+                    .attr("fill", "none")
+                    .attr("stroke", "#222")
+                    .attr("stroke-width", 1.45)
+                    .attr("marker-end", `url(#${arrowId})`);
+            }
+
+            // Paired PA root ⟨m_i, m'_j⟩
+            drawPairRootNode(cijGroup, cx, rootY, pairR, row.i, col.j, fontFamily);
+
+            if (row.i === "1" && col.j === "1") {
+                cijGroup.append("text")
+                    .attr("x", cx - pairR - 7)
+                    .attr("y", rootY - 8)
+                    .attr("dominant-baseline", "central")
+                    .attr("text-anchor", "end")
+                    .attr("font-family", fontFamily)
+                    .attr("font-size", 10.5)
+                    .attr("fill", proponentColor)
+                    .text("PA");
+            }
+        }
+
+        // Horizontal ellipsis for remaining B_j's in this row
+        resultGroup.append("text")
+            .attr("x", 584)
+            .attr("y", row.top + boxH / 2)
+            .attr("dominant-baseline", "central")
+            .attr("text-anchor", "middle")
+            .attr("font-family", fontFamily)
+            .attr("font-size", 22)
+            .attr("fill", "#666")
+            .text("\u2026");
+    }
+
+    // Vertical and diagonal ellipses for remaining A_i's
+    for (const col of cols) {
+        resultGroup.append("text")
+            .attr("x", col.left + boxW / 2)
+            .attr("y", 522)
+            .attr("dominant-baseline", "central")
+            .attr("text-anchor", "middle")
+            .attr("font-family", fontFamily)
+            .attr("font-size", 20)
+            .attr("fill", "#666")
+            .text("\u22EE");
+    }
+    resultGroup.append("text")
+        .attr("x", 584)
+        .attr("y", 522)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "middle")
+        .attr("font-family", fontFamily)
+        .attr("font-size", 20)
+        .attr("fill", "#666")
+        .text("\u22F1");
+
+    // === Compact Legend ===
+    const legend = root.append("g")
+        .attr("class", "figure-legend")
+        .attr("transform", "translate(24, 554)")
+        .attr("font-family", fontFamily)
+        .attr("font-size", 12)
+        .attr("fill", "#333");
+
+    legend.append("circle")
+        .attr("cx", 6)
+        .attr("cy", 0)
+        .attr("r", 5.5)
+        .attr("fill", "#fff")
+        .attr("stroke", proponentColor)
+        .attr("stroke-width", 1.8);
+    legend.append("text")
+        .attr("x", 18)
+        .attr("y", 0)
+        .attr("dominant-baseline", "central")
+        .text("PA (Proponent Answer)");
+
+    drawSubtreeTrapezoid(legend, 184, -6, 6, 11, 12, colA, strokeA);
+    legend.append("text")
+        .attr("x", 202)
+        .attr("y", 0)
+        .attr("dominant-baseline", "central")
+        .text("Subtree without its root (all labels preserved)");
 
     return svg.node()!;
 }

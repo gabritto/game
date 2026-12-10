@@ -1,3 +1,4 @@
+import "katex/dist/katex.min.css";
 import { bindStrategyVisualizer } from "./visualizer-widgets.js";
 
 const form = document.querySelector<HTMLFormElement>("#strategy-form");
@@ -16,6 +17,5 @@ bindStrategyVisualizer({
     highlight: termHighlight,
     errorMessage,
     output: container,
-    showTitles: true,
     syntaxId: "strategy-syntax",
 });

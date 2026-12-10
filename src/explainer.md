@@ -1,5 +1,5 @@
-Game semantics is a style of denotational semantics in which terms of a programming language are interpreted as an interaction between the context and the term that is being evaluated.
-The term and the context interact through a sequence of **moves**, in an analogy to moves in a game, and this interaction captures, in a sense, the computation of the term.
+Game semantics is a style of denotational semantics in which programs of a programming language are interpreted as an interaction between a term and the context in which it is being evaluated.
+The term and the context interact through a sequence of **moves**, in an analogy to moves in a game, and this interaction captures, in a sense, the computation of the program.
 
 This guide aims to introduce the basic concepts of game semantics for people who are familiar with basic concepts of programming language theory, such as operational semantics.
 No knowledge of category theory is required.
@@ -53,9 +53,9 @@ There are many different flavors of game semantics, depending on the programming
 ## Overview
 
 Informally, game semantics models computation as a game between two players, Opponent (O) and Proponent (P), which play moves following certain rules.
-This game corresponds to interactions between a context (Opponent) and a term (Proponent), and the rules to be followed are dictated by the type of the term and the type of the variables in the context.
+This game corresponds to interactions between a context (Opponent) and a term (Proponent) as a program (i.e. a well-typed term together with its context) runs, and the rules to be followed are dictated by the type of the term and the types of the variables in the context.
 These interactions are represented as a sequence of **moves**.
-For instance, we can interpret the term 13 on the empty context ($ \cdot \vdash 13 : nat $) as the following interaction:
+For instance, we can interpret the program $\cdot \vdash 13 : nat$ (the term $13$ in the empty context) as the following interaction:
 
 $$
 \begin{array}{llll}
@@ -74,7 +74,7 @@ The term $13$ has type $nat$, which is interpreted as an arena called $Nat$, and
 Similarly, the empty context $\cdot$ can be thought of as having type $unit$, which is interpreted as an arena called $\mathbbm{1}$, which allows the player (O) to play only a single move $*$.
 
 In addition to determining a set of allowed moves by Opponent and Proponent, an arena also determines which moves enable other moves.
-For instance, consider the interpretation of $\cdot \vdash \lambda x : nat . x + 1 : nat \to nat $
+For instance, consider the interpretation of the program $\cdot \vdash \lambda x : nat .\, x + 1 : nat \to nat$:
 
 $$
 \begin{array}{cccc}
@@ -90,14 +90,17 @@ We can read this interaction as the following conversation:
 - O: What's the function result for argument $n$?
 - P: The function result is $n+1$.
 
-In the example above, the moves that can be played by Opponent and Proponent when evaluating the term are dictated by the type of the term, $nat \to nat$, which is interpreted as an arena called $Nat \Rightarrow Nat$.
+Note that in this interaction, $n$ is a metavariable: it stands for any natural number.
+So the interaction above is actually a set of interactions, one for each $n \in \mathbb{N}$.
+
+In the example, the moves that can be played by Opponent and Proponent when evaluating the term are dictated by the type of the term, $nat \to nat$, which is interpreted as an arena called $Nat \Rightarrow Nat$.
 Arena $Nat \Rightarrow Nat$ defines that first, the term (P) can play only move $*$ (meaning "the result is a function").
 Then, this arena says that this move _enables_ one move for each natural number that the context (O) can play to ask for a result ("what's the result for argument $n$?").
 Finally, each of these moves in turn enable one move for each natural number that the term (P) can play to answer Opponent's question ("the function result is $n+1$").
-The arrows in the sequence above are *justification pointers*: they point from a move to the move that enabled it.
-The strategy for $\cdot \vdash \lambda x : nat . x + 1 : nat \to nat $ then is the set of all the interactions that look like the one above, for $n = 0, 1, \ldots$.
+The arrows in the sequence above are *justification pointers*: they point from an enabling move to the move it enabled.
+The strategy for the program $\cdot \vdash \lambda x : nat .\, x + 1 : nat \to nat$ then is the set of all the interactions that look like the one above, for $n = 0, 1, \ldots$.
 
-Now we're ready to formally define arenas and strategies, and then we'll be able to define a game semantics interpretation for every type and term in our language.
+Now we're ready to formally define arenas and strategies, and then we'll be able to define a game semantics interpretation for every type, context, and program in our language.
 
 ## Arenas
 
@@ -108,15 +111,25 @@ Formally, an arena $A$ is a triple $\braket{M_{A}, \lambda_{A}, \vdash_{A}}$ whe
 - $~\vdash_{A}~\subseteq (M_{A} + \{\cdot\}) \times M_{A}$ is the enabling relation between moves (and special element&nbsp;$\cdot$), and it defines which moves enable which other moves (with $\cdot$ enabling initial moves). This relation must satisfy:
   - $\cdot \vdash_{A} m \implies \lambda_{A}(m) = PA \land n \vdash_{A} m \implies n = \cdot$ (an initial move is always proponent answer, and no move enables it)
   - $n \vdash_{A} m \land \lambda_{A}^{QA}(n) = A \implies \lambda_{A}^{QA}(m) = Q$ (answers are enabled by questions)
-  - $n \vdash_{A} m \land n \neq \cdot \implies \lambda_{A}^{OP}(n) \neq \lambda_{A}^{OP}(m)$ (opponent moves enable proponent moves and vice versa)
+  - $n \vdash_{A} m \land n \neq \cdot \implies \lambda_{A}^{OP}(n) \neq \lambda_{A}^{OP}(m)$ (opponent moves enable proponent moves and vice versa).
+
+The moves of an arena can be whatever meaningfully captures the desired interactions.
+For instance, the arena $Nat$, which corresponds to type $nat$, has $\mathbb{N}$ as its set of moves.
+In broad terms, the labeling function distinguishes the role of each move, and the enabling relation determines which moves can be played in reaction to a certain move, giving structure to the interactions of game semantics.
+More specifically, the labeling function first tells us which moves can be played by Opponent and which by Proponent.
+This, along with the restriction that Opponent moves can only enable Proponent moves and vice versa, means that the interactions captured by game semantics are the external ones, at the interface of term and context.
+If we for instance allowed instead that a Proponent move enable another Proponent move, we would then also possibly capture any internal interaction of the term with itself.
+The labeling function also tells us which moves are Questions and which are Answers.
+We'll see with more details in a later example that Question moves correspond to function calling, and answers roughly correspond to returns.
 
 Just as our programming language has base types $nat$ and $unit$, $Nat$ and $\mathbbm{1}$ are our base arenas.
-As we saw above, we interpret type $nat$ as arena $Nat = \braket{\mathbb{N}, \lambda_{Nat}(n) = PA, \cdot \vdash_{Nat} n}$. We write this as $\llbracket nat \rrbracket = Nat$.
-Similarly, we interpret type $unit$ as arena $\mathbbm{1} = \braket{\{*\}, \lambda_{\mathbbm{1}}(*) = PA, \cdot \vdash_{\mathbbm{1}} *}$.
+As we saw above, we interpret type $nat$ as arena $Nat = \braket{\mathbb{N}, \lambda_{Nat}(n) = PA, \cdot \vdash_{Nat} n}$.
+We write this as $\llbracket nat \rrbracket = Nat$.
+Similarly, we have $\llbracket unit \rrbracket$ is arena $\mathbbm{1} = \braket{\{*\}, \lambda_{\mathbbm{1}}(*) = PA, \cdot \vdash_{\mathbbm{1}} *}$.
 
 And, as our language has type operators $\to$ and $\times$, we need to define corresponding arena operators $\Rightarrow$ and $\otimes$.
 
-Given arenas $A$ and $B$, we will now define arena $A \Rightarrow B$.
+Given arenas $A$ and $B$, we will first define arena $A \Rightarrow B$.
 But in order to do that, it is useful to first think of an arena $A$ as a forest, where each move is a node, each tree is rooted at an initial move, and there is an edge from $m$ to $n$ if $m$ enables $n$ ($m \vdash_{A} n$).
 
 With that in mind, we can now define $A \Rightarrow B = \braket{M_{A \Rightarrow B}, \lambda_{A \Rightarrow B}, \vdash_{A \Rightarrow B}}$ in two steps:
@@ -125,32 +138,31 @@ With that in mind, we can now define $A \Rightarrow B = \braket{M_{A \Rightarrow
 We construct arena $C_i = \braket{M_{C_i}, \lambda_{C_i}, \vdash_{C_i}}$ by taking the disjoint union of moves of $A_i$ and $B$, reversing the O-P labels of $A_i$, relabeling its root $m_i$ to $OQ$, and connecting $m_i$ to every initial move of $B$:
    - $M_{C_i} = M_{A_i} \uplus M_{B}$;
    - $\lambda_{C_i}$ is such that:
-     - $\lambda_{C_i}(m_i) = OQ$, i.e. the root of $A_i$ is labeled $OQ$,
+     - $\lambda_{C_i}(m_i) = OQ$ (the root of $A_i$ is labeled $OQ$),
      - $\lambda_{C_i}(m) = \overline{\lambda_{A_i}}(m)$ for $m \in M_{A_i}$ with $m \neq m_i$, where $\overline{\lambda_{A_i}}$ is $\lambda_{A_i}$ with the O-P labels reversed,
-     - $\lambda_{C_i}(m) = \lambda_{B}(m)$ for $m \in M_{B}$, i.e. moves from $B$ keep their labels;
+     - $\lambda_{C_i}(m) = \lambda_{B}(m)$ for $m \in M_{B}$ (moves from $B$ keep their labels);
    - $\vdash_{C_i}$ is such that:
-     - $\cdot \vdash_{C_i} m_i$, i.e. $m_i$ is the root and only initial move of $C_i$,
-     - $m_i \vdash_{C_i} m_{B}$ for every $m_{B} \in M_{B}$ with $\cdot \vdash_{B} m_{B}$, i.e. the root of $A_i$ enables every initial move in $B$,
-     - $m \vdash_{C_i} n$ for $m, n \in M_{A_i}$ with $m \vdash_{A_i} n$ and for $m, n \in M_{B}$ with $m \vdash_{B} n$, i.e. we preserve the enabling relations from $A_i$ and $B$ for non-initial moves.
+     - $\cdot \vdash_{C_i} m_i$ ($m_i$ is the root and only initial move of $C_i$),
+     - $m_i \vdash_{C_i} m_{B}$ for every $m_{B} \in M_{B}$ with $\cdot \vdash_{B} m_{B}$ (the root of $A_i$ enables every initial move in $B$),
+     - $m \vdash_{C_i} n$ for $m, n \in M_{A_i}$ with $m \vdash_{A_i} n$ and for $m, n \in M_{B}$ with $m \vdash_{B} n$ (we preserve the enabling relations from $A_i$ and $B$ for non-initial moves).
 2. We construct arena $A \Rightarrow B$ by taking the disjoint union of the moves of all $C_i$'s together with a special move $*$, and connecting $*$ to the root $m_i$ of each $C_i$:
    - $M_{A \Rightarrow B} = \{*\} \uplus \biguplus_{i} M_{C_i}$;
    - $\lambda_{A \Rightarrow B}$ is such that:
      - $\lambda_{A \Rightarrow B}(*) = PA$,
      - $\lambda_{A \Rightarrow B}(m) = \lambda_{C_i}(m)$ for $m \in M_{C_i}$;
    - $\vdash_{A \Rightarrow B}$ is such that:
-     - $\cdot \vdash_{A \Rightarrow B} *$, i.e. the special move $*$ is the only initial move,
-     - $* \vdash_{A \Rightarrow B} m_i$ for each $C_i$, i.e. $*$ enables the root of every $C_i$,
-     - $m \vdash_{A \Rightarrow B} n$ for $m, n \in M_{C_i}$ with $m \vdash_{C_i} n$, i.e. we preserve the enabling relation from each $C_i$.
+     - $\cdot \vdash_{A \Rightarrow B} *$ (the special move $*$ is the only initial move),
+     - $* \vdash_{A \Rightarrow B} m_i$ for each $C_i$ ($*$ enables the root of every $C_i$),
+     - $m \vdash_{A \Rightarrow B} n$ for $m, n \in M_{C_i}$ with $m \vdash_{C_i} n$ (we preserve the enabling relation from each $C_i$).
 
-We can visualize this process over generic arenas $A$ and $B$
+There's quite a lot in this definition, so it is easier to visualize this process for arenas $A$ and $B$ as the following graph construction:
 
 <div data-figure="arrow-construction"></div>
 
-There's quite a lot to unpack in this definition.
-The idea is that each tree $A_i$ of $A$ gets its own copy of $B$ connected to its root,forming a tree $C_i$, and all of those trees are combined under a single special move $*$ which will be the only initial move for the arena.
-This special move $*$ is needed because, in call-by-value game semantics, every value term needs to have a move that specifies what the value is, and for lambda values, we'll use $*$ as this move.
+The idea behind this definition is that each tree $A_i$ of $A$ gets its own copy of $B$ connected to its root,forming a tree $C_i$, and all of those trees are combined under a single special move $*$ which will be the only initial move for the arena.
+This special move $*$ is needed because, in call-by-value game semantics, every value term needs to have an *initial* move that specifies what the value is, and for lambda values we use $*$ as this move.
 
-To understand why that is, let's revisit the dialogue corresponding to the interpretation of $\cdot \vdash \lambda x : nat . x + 1 : nat \to nat $:
+To understand why that is, let's revisit the dialogue corresponding to the interpretation of the program $\cdot \vdash \lambda x : nat .\, x + 1 : nat \to nat$:
 
 - O: Give me the evaluation result for the empty context.
 - P: The result is a function.
@@ -161,14 +173,16 @@ Move $*$ corresponds to the Proponent saying, "The result is a function."
 The initial $*$ move enables all initial moves from $A$, which are now labeled as Questions; this amounts to allowing the Opponent to ask, "What's the function result for argument $n$?".
 And the moves that are initial in $A$, which are now labeled as questions, enable moves that are initial in $B$, which remain labeled as answers, allowing the Proponent to answer the Opponent with the result of calling the function, saying "The function result is $n+1$".
 
-We can visualize the arena $Nat \Rightarrow Nat$, which dictates the moves allowed for term $\lambda x : nat . x + 1$, looks like this:
+We can visualize the arena $Nat \Rightarrow Nat$, which dictates the moves allowed for term $\lambda x : nat .\, x + 1$, looks like this:
 
 <div data-arena="nat -> nat"></div>
 
-TODO: explain aggregate node
+In the visualization above, instead of trying to show an infinite number of nodes corresponding to each natural number move, we show an aggregate node that represents all natural number moves.
+This aggregate node is labeled with metavariable $n$, akin to our previous usage of metavariables to represent different instances of an interaction. Independent metavariables are labeled with different indices, so $n_{1}$ and $n_{2}$ can each be replaced by different natural numbers.
 
-Another point worth of note is that, once an arena $A$ is used as the *domain* of operator $\Rightarrow$, its Opponent and Proponent labels are reversed. This means that term and context switch roles on the left side of such an arrow.
-It's easier to understand why if we consider an interaction for a higher-order function such as $\cdot \vdash \lambda f : nat \to nat .\, f \; 0 : (nat \to nat) \to nat$:
+Another point worth of note in our definition of $\Rightarrow$ is that, once an arena $A$ is used as the *domain* of operator $\Rightarrow$, its Opponent and Proponent labels are reversed, and we refer to this arena with reversed labels as $\overline{A}$.
+This means that term and context switch roles on the left side of such an arrow.
+It's easier to understand why if we consider an interaction for a program with a higher-order function, such as $\cdot \vdash \lambda f : nat \to nat .\, f \; 0 : (nat \to nat) \to nat$:
 
 $$
 \begin{array}{cccccc}
@@ -186,76 +200,180 @@ The dialogue goes like this:
 - O: The result of \<some function\> for argument 0 is $n$.
 - P: The result for argument \<some function\> is $n$.
 
-So first it is the Opponent who is asking for a result, given an argument, but then Proponent takes on that role when it is calling the function $f$ that was provided by the context.
-And, at the end, first it is the Opponent that answers what the result of calling $f 0$ is, and then it is the Proponent that answers what the result of calling $\lambda f : nat \to nat .\, f \; 0 $ is.
+First it is the Opponent who is asking for a result given an argument; this corresponds to the context calling $\lambda f: nat \to nat.\, f 0$ with some argument function $f$.
+But then the roles reverse, and Proponent is the one who asks for a result given an argument when calling the function $f$ that was provided by the context with argument $0$.
+Opponent is the one that answers with the result of calling $f 0$, and then we go back to the original roles we started with, and it is Proponent's role to answer with the result of calling $\lambda f: nat \to nat.\, f 0$.
 
-The arena that dictates the moves of term $\lambda f : nat \to nat .\, f \; 0 $ is $(Nat \Rightarrow Nat) \Rightarrow Nat$ 
+The arena that dictates the possible moves when evaluating term $\lambda f : nat \to nat .\, f \; 0 $ is $(Nat \Rightarrow Nat) \Rightarrow Nat$, which corresponds to $\llbracket (nat \to nat) \to nat \rrbracket$.
+We can visualize it as such:
 
-TODO: tensor product
+<div data-arena="(nat -> nat) -> nat"></div>
 
-TODO: embed arena visualizer with Nat arena pre-loaded? Have it be a smaller version (i.e. without titles)?
+The next arena operator we will define is the tensor product $\otimes$, which corresponds to the product type operator $\times$.
+
+Given arenas $A$ and $B$, we define $A \otimes B = \braket{M_{A \otimes B}, \lambda_{A \otimes B}, \vdash_{A \otimes B}}$ in two steps:
+
+1. For each initial move $m_i$ of $A$ ($\cdot \vdash_{A} m_i$) with tree $A_i = \braket{M_{A_i}, \lambda_{A_i}, \vdash_{A_i}}$ rooted at $m_i$, and each initial move $m'_j$ of $B$ ($\cdot \vdash_{B} m'_j$) with tree $B_j = \braket{M_{B_j}, \lambda_{B_j}, \vdash_{B_j}}$ rooted at $m'_j$, define $C_{i,j} = \braket{M_{C_{i,j}}, \lambda_{C_{i,j}}, \vdash_{C_{i,j}}}$ by:
+   - $M_{C_{i,j}} = \{\braket{m_i, m'_j}\} \uplus (M_{A_i} \setminus \{m_i\}) \uplus (M_{B_j} \setminus \{m'_j\})$;
+   - $\lambda_{C_{i,j}}$ is such that:
+     - $\lambda_{C_{i,j}}(\braket{m_i, m'_j}) = PA$ (the root of $C_{i, j}$ is labeled PA),
+     - $\lambda_{C_{i,j}}(m) = \lambda_{A_i}(m)$ for $m \in M_{A_i} \setminus \{m_i\}$, and
+     - $\lambda_{C_{i,j}}(m) = \lambda_{B_j}(m)$ for $m \in M_{B_j} \setminus \{m'_j\}$ (labels for the non-initial moves are preserved);
+   - $\vdash_{C_{i,j}}$ is such that:
+     - $\cdot \vdash_{C_{i,j}} \braket{m_i, m'_j}$ ($\braket{m_i, m'_j}$ is the new initial move of $C_{i, j}$),
+     - $\braket{m_i, m'_j} \vdash_{C_{i,j}} m$ for every $m \in M_{A_i}$ with $m_i \vdash_{A_i} m$ and every $m \in M_{B_j}$ with $m'_j \vdash_{B_j} m$ (the new initial move enables all moves that each individual initial move $m_i$, $m'_{j}$ enabled before), and
+     - $m \vdash_{C_{i,j}} n$ for $m, n \in M_{A_i} \setminus \{m_i\}$ with $m \vdash_{A_i} n$ and for $m, n \in M_{B_j} \setminus \{m'_j\}$ with $m \vdash_{B_j} n$ (enablement for non-initial moves is preserved).
+2. Define $A \otimes B$ as the disjoint union of all $C_{i,j}$:
+   - $M_{A \otimes B} = \biguplus_{i, j} M_{C_{i,j}}$;
+   - $\lambda_{A \otimes B}(m) = \lambda_{C_{i,j}}(m)$ for $m \in M_{C_{i,j}}$;
+   - $\vdash_{A \otimes B}$ is such that:
+     - $\cdot \vdash_{A \otimes B} \braket{m_i, m'_j}$ for each $C_{i,j}$,
+     - $m \vdash_{A \otimes B} n$ for $m, n \in M_{C_{i,j}}$ with $m \vdash_{C_{i,j}} n$.
+
+<div data-figure="tensor-construction"></div>
+
+When interpreting our programming language, the tensor product will only show up in the arena that represents a context with multiple variables.
+
+Consider the example of interpreting the program $x : nat, y : nat \vdash x + y : nat$:
+
+$$
+\begin{array}{cc}
+\move{0}{\braket{n_1, n_2}} & \move{1}{n_1 + n_2} \\
+O & P \\
+\end{array}
+$$
+
+This corresponds to the following dialogue:
+
+- O: Give me the result for the context where $x = n_{1}$, $y = n_{2}$.
+- P: The result is $n_{1} + n_{2}$.
+
+We interpret the list of bindings from variable to value in the context as a tensor product arena: a context with a list of bindings of type $nat$, $nat$ can be thought of as having type $nat \times nat$, and gives rise to arena $Nat \otimes Nat$.
+It is in this arena that the context plays its initial move $\braket{n_1, n_2}$.
+We write this as $\llbracket x:\,nat, \, y:\,nat \rrbracket = Nat \otimes Nat$, meaning context $x:\,nat, \, y:\,nat$ is interpreted as arena $Nat \otimes Nat$.
+
+This arena can be visualized like this:
+
+<div data-arena="nat x nat"></div>
+
+This means that the initial move from the context is always a tuple move containing the value representations of each variable binding in the context.
+For bindings of base type like $nat$, there's no follow-up interaction needed: the initial move already contains everything there is to know about that value.
+But for bindings of function type, further interaction may be needed with the context to actually call the function.
+
+Consider an interaction for the program $f:\,nat \to nat, \, x:\,nat \vdash f\,x : nat$:
+
+$$
+\begin{array}{cccc}
+\move{0}{\braket{*, n_1}} & \jmove{1}{0}{n_1} & \jmove{2}{1}{n_2} & \move{3}{n_2} \\
+O & P & O & P \\
+\end{array}
+$$
+
+This corresponds to the following dialogue:
+
+- O: Give me the result for the context where $f =$ \<some function\>, $x = n_{1}$.
+- P: What's the result of $f$ for argument $n_{1}$?
+- O: The result of $f$ for argument $n_{1}$ is $n_{2}$.
+- P: The result is $n_{2}$.
+
+The arena $(Nat \Rightarrow Nat) \otimes Nat$ that corresponds to the context can be visualized as such:
+
+<div data-arena="(nat -> nat) x nat"></div>
+
+We can now formalize the interpretation of types and contexts as arenas:
+
+**Type interpretation** ($\sem{T}$)
+
+$$
+\begin{array}{rcl}
+\sem{\text{nat}} &=& Nat \\
+\sem{\text{unit}} &=& \mathbbm{1} \\
+\sem{T_1 \to T_2} &=& \sem{T_1} \Rightarrow \sem{T_2} \\
+\sem{T_1 \times T_2} &=& \sem{T_1} \otimes \sem{T_2}
+\end{array}
+$$
+
+**Context interpretation** ($\sem{\Gamma}$)
+
+$$
+\begin{array}{rcll}
+\sem{\cdot} &=& \mathbbm{1} & \\
+\sem{x : T} &=& \sem{T} & \\
+\sem{\Gamma, x : T} &=& \sem{\Gamma} \otimes \sem{T} & \quad (\Gamma \neq \cdot)
+\end{array}
+$$
 
 ## Strategies
 
+Now that we have defined arenas, we're ready to define strategies.
+As we alluded to before, strategies are sets of interactions between term and context as a program runs.
+Those interactions are represented as *justified sequences*: sequences of moves from the arenas that represent the context and the term, plus justification pointers which point from a move to the moves it enabled.
+
+Formally, given arenas $A$ and $B$, a justified sequence from $A$ to $B$ is a sequence of moves $m_0 m_1 m_2 \ldots m_{n}$ from $\overline{A} \uplus B$, together with a justification relation $i \curvearrowright j$ ("i justifies j"), such that:
+- If $i \curvearrowright j$, then $i < j$ and $m_{i} \vdash_{\overline{A}} m_{j}$ or $m_{i} \vdash_{B} m_{j}$ (a move can only justify a future move, and a move can only justify moves it enables);
+- If $i \curvearrowright k$ and $j \curvearrowright k$, then $i = j$ (each move is justified by at most one move);
+- $m_0$ is an initial move in $\overline{A}$, and it is unjustified;
+- There is at most one other unjustified move $m_j$ in $m_0 m_1 m_2 \ldots m_{n}$, and that $m_j$ must be an initial move in $B$.
+- If $m_i$ is a Question, then there is at most one $j$ such that $m_j$ is an Answer and $i \curvearrowright j$ (a question is answered at most once);
+- If $m_{i-1}$ is an Opponent move, then $m_{i}$ is a Proponent move, and vice-versa (players alternate)[^alternation][^visibility].
+
+[^alternation]: We add this restriction here because we are going to interpret a programming language that has a sequential evaluation strategy. If instead our language had some form of concurrency, we would lift this alternation restriction.
+[^visibility]: There is another condition we impose on justified sequences, called visibility, which imposes additional restrictions on what moves a move can justify, but we'll omit it in this guide.
+
+A justified sequence is always from some arena $A$ to some arena $B$ because, as our previous examples implied, it is always the interaction between a term and its context as a program runs, such that arena $A$ is the context arena (the interpretation of the context type), and arena $B$ is the term arena (the interpretation of the term's type).
+
+We can now define a strategy.
+Given arenas $A$ and $B$, a strategy $\sigma$ from $A$ to $B$ is a set of justified sequences from $A$ to $B$ such that:
+- (Prefix-closedness) If $s\,m \in \sigma$, then $s \in \sigma$ (any prefix of a justified sequence in the strategy is also in the strategy);
+- (Determinacy) If $s$ ends in an Opponent move (implying the next move is a P-move), then $s\,m, s\,n \in \sigma$ implies $m = n$ (a Proponent move is completely determined by the history of moves so far)[^determinism];
+- (Completeness) If $s \in \sigma$ is empty or ends with a Proponent move (implying the next move is an O-move), and if $s\,m$ is a justified sequence, then $s\,m \in \sigma$ (Opponent can play any valid move)[^innocence].
+
+[^determinism]: In the same vein as alternation, we add this restriction because we are going to interpret a programming language that is deterministic. We would lift this restriction to model a non-deterministic language.
+[^innocence]: There is another condition we impose on strategies, called innocence, which further constraints which past moves determine a Proponent move , but we'll also omit it in this guide.
+
 ## Language interpretation
+
+We can now begin interpreting programs of our language as strategies.
+Based on our definitions so far, we know how to interpret contexts and types.
+We can also state that, given a program $\Gamma \vdash t: \, T$, the interpretation of that program is a strategy from the arena that corresponds to $\Gamma$'s type to the arena that corresponds to $T$.
+We can write that as $\sem{\Gamma \vdash t: \, T} :\, \sem{\Gamma} \to \sem{T}$[^interpret-tree], where $\sigma : \, A \to B$ means $\sigma$ is a strategy from arena $A$ to arena $B$.
+
+[^interpret-tree]: A subtle point perhaps obscured by our notation is that we define our interpretation $\sem{\Gamma \vdash t: \, T}$ of programs on typing derivations, that is, on the tree of typing rules that concludes with $\Gamma \vdash t: \, T$.
+
+Our approach to defining the interpretation of programs as strategies will be similar to what we did for types and arenas: we'll look at each construct in our programming language and define the strategy operators that we need to interpret it.
+
+### Constants
+
+- unit and nat
+
+### Variables
+
+- copycat
+
+### Abstraction
+
+- currying
+
+### Application
+
+- pairing
+- eval
+
+### Addition
+
+
+===
+
+TODO: a putting it all together recap of the formal definitions? maybe side-by-side rules?
+
+TODO: link to a playground with the standalone vises.
+
+## Acknowledgement
+- honda & al for definitions, and generic figure on => and \otimes
+- abramsky & mccusker for grid layout of arenas as columns, sequencing via rows
+- murowski paper for using dialogue
 
 ## References
 
 [^ref]
 
-
-===
-
-In the explanation that follows, we'll omit some constraints that are part of the definitions but which do not contribute to the data and task abstractions.
-
-The two main concepts to understand game semantics are **arenas** and **strategies**.
-An arena is the game semantics interpretation of a type in a programming language, and a strategy is the interpretation of a well-typed term under a given context.
-Intuitively, strategies are objects which capture the interactions between a term as it is evaluated, and the context in which it is being evaluated, and arenas are objects which dictate which interactions are possible.
-
-Formally, an arena $A$ is a triple $\braket{M_{A}, \lambda_{A}, \vdash_{A}}$ where:
-
-- $M_{A}$ is a set of **moves**;
-- $\lambda_{A}: M_{A} \to \{O, P\} \times \{Q, A\}$ is a labeling function which labels each move as either **O**pponent or **P**roponent and either **Q**uestion or **A**nswer;
-- $~\vdash_{A}~\subseteq (M_{A} + \{\cdot\}) \times M_{A}$ is the enabling relation between moves (and special element&nbsp;$\cdot$), and it defines which moves enable which other moves (with $\cdot$ enabling initial moves). This relation must satisfy:
-  - $\cdot \vdash_{A} m \implies \lambda_{A}(m) = PA \land n \vdash_{A} m \implies n = \cdot$ (an initial move is always proponent answer, and no move enables it)
-  - $n \vdash_{A} m \land \lambda_{A}^{QA}(n) = A \implies \lambda_{A}^{QA}(m) = Q$ (answers are enabled by questions)
-  - $n \vdash_{A} m \land n \neq \cdot \implies \lambda_{A}^{OP}(n) \neq \lambda_{A}^{OP}(m)$ (opponent moves enable proponent moves and vice versa)
-
-As an example, if the programming language we're interpreting into game semantics has a type $nat$ of natural numbers, we interpret this type as arena $Nat = \braket{\mathbb{N}, \lambda_{Nat}(n) = PA, \cdot \vdash_{Nat} n}$.
-We write this as $\llbracket nat \rrbracket = Nat$.
-In a similar way, if the programming language has a type $bool$, we interpret it as an arena $Bool = \braket{\{ true, false \}, \lambda_{Bool}(b) = PA, \cdot \vdash_{Bool} b}$, and so on for other ground types of the programming language.
-
-A strategy is a set of justified sequences of moves from one arena $A$ to another arena $B$.
-By justified sequence of moves, we mean a sequence of moves in which each move in the sequence (except initial ones) have a justification pointer which points to a previous move in the sequence.
-More formally, a **justified sequence** $s$ from arena $A$ to arena $B$ is a pair $\braket{\underline{s}, \curvearrowleft}$ where:
-
-- $\underline{s}$ is a sequence $m_0 m_1 \cdots m_{n}$ of moves in $M_{A} \uplus M_{B}$, i.e. a sequence of moves in the disjoint union of moves of $A$ and $B$
-- $\curvearrowleft$ is a justification relation between indices of the sequence. $i \curvearrowleft j$ means "i justifies j", and it is such that:
-  - if $i \curvearrowleft j$, then $i < j$;
-  - each $j$ has at most one $i$ which justifies it;
-  - only two indices in the sequence don't have a justifier: $0$, such that $m_{0}$ must be an initial move in $A$, and $k$ (for some unique $k$), such that $m_{k}$ is an initial move in $B$;
-  - if $i \curvearrowleft j$, then either $m_{i} \vdash_{A} m_{j}$ or $m_{i} \vdash_{B} m_{j}$, that is, justification respects $A$ and $B$'s enabling relations.
-- In a justified sequence from $A$ to $B$, moves from arena $A$ have inverted O-P labeling; we represent this new labeling function by $\overline{\lambda_{A}}$.
-  Similarly, we write $\overline{A}$ for $A$ but with labeling function $\overline{\lambda_{A}}$.
-
-Then, a **strategy** $\sigma$ from $A$ to $B$ is a prefix-closed set of justified sequences from $A$ to $B$.
-Prefix-closed means that if a sequence $sm$ is in $\sigma$, then $s$ is in $\sigma$.
-As an example of a strategy, consider a language with natural number constants.
-The well-typed term $\cdot \vdash 3$ is interpreted as a strategy from the empty context arena, $\mathbbm{1}$, which has only a single initial move $*$, to the arena $Nat$ of natural numbers.
-This strategy is exactly $\{\varepsilon, *, * \, 3 \}$, where $\varepsilon$ stands for the empty sequence.
-We write this as $\llbracket \cdot \vdash 3 \rrbracket = \{\varepsilon, *, * \, 3 \}$.
-
-Besides those basic concepts, there are operators which we can use to combine arenas and strategies.
-Just as there are type constructors in a programming language, there are arena operators in game semantics.
-For instance, the function type constructor $\to$, which given two types, $T_1$ and $T_2$, constructs a function type $T_1 \to T_2$, has an equivalent operator in game semantics.
-The $\Rightarrow$ operator on arenas takes two arenas, $A$ and $B$, and constructs a new arena $A \Rightarrow B$.
-Similarly, the product type constructor $\times$ gives rise to the tensor product operator $\otimes$ on arenas.
-<!-- TODO: actually define this? -->
-
-For combining strategies, the basic operator is composition: given strategies $\sigma$ from arena $A$ to $B$, and $\tau$ from $B$ to $C$, we can compose $\sigma$ and $\tau$, indicated by $\sigma;\tau$, and obtain a new strategy from $A$ to $C$.
-Strategy composition works by combining all pairs of justified sequences $s$, $t$, where $s$ is from $\sigma$, $t$ is from $\tau$, such that the subsequences of moves of arena $B$ in $s$ and $t$ are the same. The result of combining those justified sequences is then a new justified sequence interleaving the moves from $s$ and $t$ of arenas $A$ and $C$, but omitting the moves from $B$.
-For instance, consider the previous example strategy $\llbracket \cdot \vdash 3 \rrbracket = \{\varepsilon, *, * \, 3 \}$ from arena $\mathbbm{1}$ to $Nat$, and a strategy from $Nat$ to $Bool$ given by $\{\varepsilon, 3, 3 \, true\}$.
-We can compose the justified sequence $* \, 3$ from the first strategy with the justified sequence $3 \, true$ from the second one.
-Note that in $* \, 3$, the first move is of arena $\mathbbm{1}$, and the second is of $Nat$, and in $3 \, true$, the first move is of $Nat$ arena, and the second is of $Bool$.
-The moves of arena $Nat$ in both sequences form the same subsequence ($3$), and so we can compose them, and omit that subsequence, such that we end up with the sequence $* \, true$ as a result.
-So the composition of those two strategies is $\{\varepsilon, *, * \, true \}$.

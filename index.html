@@ -5,12 +5,16 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Game Semantics</title>
         <link rel="stylesheet" href="/src/syntax-input.css">
-        <link rel="stylesheet" href="/src/buttons.css">
         <style>
             body {
                 margin: 24px;
-                font-family: Georgia, serif;
+                font-family: "KaTeX_Main", Georgia, serif;
+                font-size: 18px;
                 line-height: 1.6;
+            }
+
+            #explainer .katex {
+                font-size: 1em;
             }
 
             nav {
@@ -38,38 +42,80 @@
                 margin: 0.5em 0;
             }
 
-            #refs .csl-entry:target {
+            #refs .csl-entry:target,
+            #explainer .footnotes li:target {
                 background-color: #fff3b0;
                 border-radius: 3px;
             }
 
+            #explainer sup a[data-footnote-ref] {
+                padding: 0 2px;
+                text-decoration: none;
+            }
+
+            #explainer sup a[data-footnote-ref]:hover,
+            #explainer sup a[data-footnote-ref]:focus-visible {
+                text-decoration: underline;
+            }
+
+            #explainer .footnotes {
+                margin-top: 2.5rem;
+                padding-top: 1rem;
+                border-top: 1px solid #d8d8d8;
+                font-size: 0.92em;
+            }
+
+            #explainer .footnotes ol {
+                padding-left: 1.5em;
+            }
+
+            #explainer .footnotes li > p:first-child {
+                margin-top: 0;
+            }
+
+            #explainer .footnotes li > p:last-child {
+                margin-bottom: 0;
+            }
+
+            #explainer .data-footnote-backref {
+                margin-left: 0.3em;
+                text-decoration: none;
+            }
+
+            .note-popover {
+                position: absolute;
+                z-index: 1000;
+                box-sizing: border-box;
+                max-width: min(44ch, calc(100vw - 24px));
+                padding: 10px 14px;
+                border: 1px solid #d0d0d0;
+                border-radius: 6px;
+                background: #ffffff;
+                box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+                font-size: 0.9em;
+                line-height: 1.5;
+                overflow-wrap: anywhere;
+            }
+
+            .note-popover .katex {
+                font-size: 1em;
+            }
+
+            .note-popover > :first-child {
+                margin-top: 0;
+            }
+
+            .note-popover > :last-child {
+                margin-bottom: 0;
+            }
+
             .embedded-vis {
-                margin: 20px 0;
-                line-height: normal;
+                margin: 16px 0;
+                overflow-x: auto;
             }
 
-            .embedded-vis .vis-form {
-                max-width: 800px;
-            }
-
-            .embedded-vis .vis-output {
-                display: flex;
-                flex-direction: column;
-                gap: 12px;
-                margin-top: 12px;
-            }
-
-            .embedded-vis .vis-output:empty {
-                display: none;
-            }
-
-            .explainer-figure {
-                margin: 20px 0;
-            }
-
-            .explainer-figure > svg {
+            .embedded-vis > svg {
                 display: block;
-                margin: 0 auto;
             }
 
             .katex-display.has-justification-pointers {

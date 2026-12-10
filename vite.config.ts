@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkRehype from "remark-rehype";
 import rehypeCitation from "rehype-citation";
@@ -25,13 +26,15 @@ const katexMacros: NonNullable<RehypeKatexOptions["macros"]> = {
     },
     "\\move": "\\htmlData{move=#1}{#2}",
     "\\jmove": "\\htmlData{move=#1,justifier=#2}{#3}",
+    "\\sem": "\\llbracket #1 \\rrbracket",
 };
 
 function markdownMathPlugin(): Plugin {
     const processor = unified()
         .use(remarkParse)
+        .use(remarkGfm, { singleTilde: false })
         .use(remarkMath)
-        .use(remarkRehype, { allowDangerousHtml: true })
+        .use(remarkRehype, { allowDangerousHtml: true, footnoteLabelProperties: {} })
         .use(rehypeCitation, {
             path: projectRoot,
             bibliography: bibliographyRelativePath,

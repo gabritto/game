@@ -3,7 +3,7 @@ import * as d3 from "d3";
 import {
     type ArenaTree, type Arena, type ArenaPath, type ArenaString, type ArenaPathIndex, type Label, type NatVarLabel,
     type EdgePoint, type HeaderToken, type RoutedEdgeGeometry,
-    arenaEdgeLine, arenaFromType, arenaRegionPath, arenaToTree,
+    arenaEdgeLine, arenaFromType, arenaRegionPath, arenaToTree, buildDisplayVarMap,
     estimateHeaderTokenWidth, layoutArenaColumns, newVar, renderArenaHeaderTokens,
     routeGraphEdge, shiftArenaBlock, unitLabel, arenaToStringAndTree,
     getArenaBackgroundRegions, getArenaColorStops, getLabelParts, indexArenaStringPaths, typeToStringParts,
@@ -2563,9 +2563,9 @@ export function layoutStrategySequenceTrees(
         }
     }
 
-    // 5) Route all tree edges:
-    //    - Played child (has `backEdge`): back edge from child -> parent.
-    //    - Unplayed child: forward arena edge from parent -> child.
+    // 5) Route all tree edges as forward edges (parent -> child):
+    //    - Played child (has `backEdge`): displayed as a forward justification edge at full opacity.
+    //    - Unplayed child: displayed as a forward arena edge at reduced opacity.
     const edges: RoutedStrategyEdge[] = [];
     for (const laidOut of [ctx.laidOut, res.laidOut]) {
         for (const link of laidOut.links()) {
@@ -2577,7 +2577,7 @@ export function layoutStrategySequenceTrees(
             if (!parentNode || !childNode) continue;
             const obstacles = nodes.filter(other => other !== parentNode && other !== childNode);
             if (link.target.data.backEdge !== undefined) {
-                edges.push(routeStrategyEdge(childNode, parentNode, "back", obstacles));
+                edges.push(routeStrategyEdge(parentNode, childNode, "back", obstacles));
             } else {
                 edges.push(routeStrategyEdge(parentNode, childNode, "forward", obstacles));
             }
@@ -2812,6 +2812,7 @@ export function visStrategyTrees(
     const fontFamily = getComputedStyle(document.body).fontFamily;
 
     const {
+        panels,
         nodes: allNodes,
         regions: allRegions,
         headerTokens: allHeaderTokens,
@@ -2821,6 +2822,18 @@ export function visStrategyTrees(
         width,
         height,
     } = layoutStrategyTrees(sequenceTrees, paths);
+
+    const nodeDisplayVarMaps = new Map<PositionedStrategyNode, Map<VarIndex, number>>();
+    for (const panel of panels) {
+        const varMap = buildDisplayVarMap(
+            [...panel.nodes]
+                .sort((a, b) => a.y - b.y || a.x - b.x)
+                .map(node => node.data.label),
+        );
+        for (const node of panel.nodes) {
+            nodeDisplayVarMaps.set(node, varMap);
+        }
+    }
 
     const svg = d3.create("svg")
         .attr("viewBox", `0 0 ${width} ${height}`)
@@ -2964,7 +2977,7 @@ export function visStrategyTrees(
         .attr("font-family", fontFamily)
         .attr("font-size", node => node.data.sequenceIndex === undefined ? unplayedFontSize : fontSize)
         .selectAll("tspan")
-        .data(node => getLabelParts(node.data.label))
+        .data(node => getLabelParts(node.data.label, nodeDisplayVarMaps.get(node)))
         .join("tspan")
         .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
         .attr("font-size", part => part.subscript ? "70%" : null)
@@ -3110,10 +3123,17 @@ export function visSequences(
         x: vertical ? (track + 0.5) * trackGap : margin + index * moveGap,
         y: margin + (vertical ? index * moveGap : track * trackGap),
     })));
+    const sequenceDisplayVarMaps = new Map<PositionedSequenceNode, Map<VarIndex, number>>();
+    for (const sequence of positionedSequences) {
+        const varMap = buildDisplayVarMap(sequence.map(move => move.label));
+        for (const move of sequence) {
+            sequenceDisplayVarMaps.set(move, varMap);
+        }
+    }
     const backEdges = positionedSequences.flatMap(sequence =>
         sequence.flatMap(node => {
-            const target = node.back_edge === undefined ? undefined : sequence[node.back_edge];
-            return target ? [{ source: node, target }] : [];
+            const justifier = node.back_edge === undefined ? undefined : sequence[node.back_edge];
+            return justifier ? [{ source: justifier, target: node }] : [];
         })
     );
 
@@ -3165,7 +3185,7 @@ export function visSequences(
         .attr("font-family", getComputedStyle(document.body).fontFamily)
         .attr("font-size", visConfig.fontSize)
         .selectAll("tspan")
-        .data(move => getLabelParts(move.label))
+        .data(move => getLabelParts(move.label, sequenceDisplayVarMaps.get(move)))
         .join("tspan")
         .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
         .attr("font-size", part => part.subscript ? "70%" : null)

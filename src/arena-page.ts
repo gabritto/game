@@ -1,3 +1,4 @@
+import "katex/dist/katex.min.css";
 import { bindArenaVisualizer } from "./visualizer-widgets.js";
 
 const form = document.querySelector<HTMLFormElement>("#arena-form");
@@ -15,6 +16,4 @@ bindArenaVisualizer({
     highlight: typeHighlight,
     errorMessage,
     output: container,
-    showTitles: true,
-    syntaxId: "arena-syntax",
 });

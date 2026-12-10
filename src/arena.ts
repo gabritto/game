@@ -320,6 +320,9 @@ export const visConfig = {
     headerHighlightPaddingX: 2,
     headerBoxRadius: 3,
     headerGap: 20,
+    sideTitleFontSize: 13,
+    sideTitleWidth: 96,
+    sideTitleGap: 16,
     edgeStrokeWidth: 2,
     nodeStrokeWidth: 2,
     rowDividerStrokeWidth: 2,
@@ -340,6 +343,7 @@ if (typeof document !== "undefined") {
     rootStyle.setProperty("--syntax-font-size", `${syntaxFontSize}px`);
     rootStyle.setProperty("--arena-highlight-padding-x", `${visConfig.headerHighlightPaddingX}px`);
     rootStyle.setProperty("--arena-highlight-radius", `${visConfig.headerBoxRadius}px`);
+    rootStyle.setProperty("--vis-side-title-font-size", `${visConfig.sideTitleFontSize}px`);
 }
 
 export type ArenaBackgroundRegion = {
@@ -473,26 +477,53 @@ export function getArenaColorStops(path: ArenaPath, paths: ArenaPathIndex): { of
     });
 }
 
-export function getLabelParts(label: Label): ArenaLabelPart[] {
+export function buildDisplayVarMap(labels: Iterable<Label>): Map<VarIndex, number> {
+    const varMap = new Map<VarIndex, number>();
+    const visit = (label: Label): void => {
+        switch (label.kind) {
+            case "unit":
+            case "literal":
+                return;
+            case "natVar":
+                if (!varMap.has(label.index)) {
+                    varMap.set(label.index, varMap.size);
+                }
+                return;
+            case "pair":
+            case "add":
+                visit(label.left);
+                visit(label.right);
+                return;
+            default:
+                assertNever(label);
+        }
+    };
+    for (const label of labels) {
+        visit(label);
+    }
+    return varMap;
+}
+
+export function getLabelParts(label: Label, varMap?: ReadonlyMap<VarIndex, number>): ArenaLabelPart[] {
     switch (label.kind) {
         case "unit":
         case "literal":
             return [{ text: String(label.value) }];
         case "natVar":
-            return [{ text: "n" }, { text: String(label.index), subscript: true }];
+            return [{ text: "n" }, { text: String(varMap?.get(label.index) ?? label.index), subscript: true }];
         case "pair":
             return [
                 { text: "<" },
-                ...getLabelParts(label.left),
+                ...getLabelParts(label.left, varMap),
                 { text: ", " },
-                ...getLabelParts(label.right),
+                ...getLabelParts(label.right, varMap),
                 { text: ">" },
             ];
         case "add":
             return [
-                ...getLabelParts(label.left),
+                ...getLabelParts(label.left, varMap),
                 { text: " + " },
-                ...getLabelParts(label.right),
+                ...getLabelParts(label.right, varMap),
             ];
         default:
             return assertNever(label);
@@ -1197,6 +1228,7 @@ export function visArena(
     arenaTree: ArenaTree,
     arenaString: ArenaString,
     paths = indexArenaStringPaths(arenaString),
+    isStatic = false,
 ) {
     const {
         nodeRadius,
@@ -1207,6 +1239,9 @@ export function visArena(
         margin,
         headerBoxHeight,
         headerGap,
+        sideTitleFontSize,
+        sideTitleWidth,
+        sideTitleGap,
         edgeStrokeWidth,
         nodeStrokeWidth,
         arrowMarkerSize,
@@ -1220,7 +1255,8 @@ export function visArena(
     const layout = layoutArena(arena, arenaTree, paths);
     const headerCenterY = margin + headerBoxHeight / 2;
     const topOffset = margin + headerBoxHeight + headerGap + regionPadding + regionTopPeak;
-    const dx = margin - layout.minX;
+    const contentLeft = isStatic ? sideTitleWidth + sideTitleGap : margin;
+    const dx = contentLeft - layout.minX;
 
     const headerTokens: HeaderToken[] = layout.headerTokens.map(token => ({
         ...token,
@@ -1250,7 +1286,7 @@ export function visArena(
         };
     });
 
-    const width = Math.max(legendWidth + margin * 2, layout.width + margin * 2);
+    const width = Math.max(contentLeft + legendWidth + margin, contentLeft + layout.width + margin);
     const height = Math.max(160, topOffset + layout.maxY + margin) + legendHeight;
 
     // == View ==
@@ -1294,6 +1330,29 @@ export function visArena(
     arrowMarker.append("path")
         .attr("d", "M0,-4L10,0L0,4Z")
         .attr("fill", "#000");
+
+    if (isStatic) {
+        const sideTitles = svg.append("g")
+            .attr("class", "arena-side-titles")
+            .attr("font-family", fontFamily)
+            .attr("font-size", sideTitleFontSize)
+            .attr("font-weight", "bold")
+            .attr("fill", "#444");
+
+        sideTitles.append("text")
+            .attr("x", 2)
+            .attr("y", headerCenterY)
+            .attr("dominant-baseline", "central")
+            .attr("text-anchor", "start")
+            .text("Arena syntax");
+
+        sideTitles.append("text")
+            .attr("x", 2)
+            .attr("y", topOffset)
+            .attr("dominant-baseline", "central")
+            .attr("text-anchor", "start")
+            .text("Arena graph");
+    }
 
     renderArenaHeaderTokens(svg, headerTokens, paths, headerCenterY, fontFamily, "arena-headers", "arena-header-token");
 
@@ -1351,6 +1410,12 @@ export function visArena(
         .attr("width", innerRadius * 2)
         .attr("height", innerRadius * 2);
 
+    const displayVarMap = buildDisplayVarMap(
+        [...positionedNodes]
+            .sort((a, b) => a.y - b.y || a.x - b.x)
+            .map(node => node.data.label),
+    );
+
     nodes.selectAll<SVGCircleElement | SVGRectElement, PositionedArenaNode>("circle, rect")
         .attr("fill", "none")
         .attr("stroke", node => playerColors[node.data.op])
@@ -1362,7 +1427,7 @@ export function visArena(
         .attr("font-family", fontFamily)
         .attr("font-size", fontSize)
         .selectAll("tspan")
-        .data(node => getLabelParts(node.data.label))
+        .data(node => getLabelParts(node.data.label, displayVarMap))
         .join("tspan")
         .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
         .attr("font-size", part => part.subscript ? "70%" : null)
@@ -1371,7 +1436,7 @@ export function visArena(
     // == Legend ==
     const legend = svg.append("g")
         .attr("class", "arena-legend")
-        .attr("transform", `translate(${margin},${height - legendHeight + 16})`)
+        .attr("transform", `translate(${contentLeft},${height - legendHeight + 16})`)
         .attr("font-family", fontFamily)
         .attr("font-size", legendFontSize);
 

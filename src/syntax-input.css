@@ -72,3 +72,33 @@
 .strategy-sequences > svg {
     display: block;
 }
+
+.vis-static-grid {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 16px;
+    row-gap: 12px;
+    align-items: start;
+}
+
+.vis-side-title {
+    font-size: var(--vis-side-title-font-size, 13px);
+    font-weight: bold;
+    color: #444;
+    white-space: nowrap;
+    align-self: center;
+}
+
+.vis-side-title-graph {
+    align-self: start;
+    padding-top: 30px;
+}
+
+.explainer-figure {
+    margin: 20px 0;
+}
+
+.explainer-figure > svg {
+    display: block;
+    margin: 0 auto;
+}

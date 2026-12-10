@@ -1,6 +1,6 @@
 import "katex/dist/katex.min.css";
 import explainerHtml from "./explainer.md";
-import { visArrowConstruction } from "./explainer-figures.js";
+import { visArrowConstruction, visTensorConstruction } from "./explainer-figures.js";
 import { mountArenaVisualizer, mountStrategyVisualizer } from "./visualizer-widgets.js";
 
 const container = document.getElementById("explainer");
@@ -12,6 +12,7 @@ container.innerHTML = explainerHtml;
 
 const explainerFigures: Record<string, () => SVGSVGElement> = {
     "arrow-construction": visArrowConstruction,
+    "tensor-construction": visTensorConstruction,
 };
 
 for (const host of container.querySelectorAll<HTMLElement>("[data-figure]")) {
@@ -25,13 +26,13 @@ for (const host of container.querySelectorAll<HTMLElement>("[data-figure]")) {
 for (const host of container.querySelectorAll<HTMLElement>("[data-arena]")) {
     const source = host.dataset.arena;
     if (!source) continue;
-    mountArenaVisualizer(host, { initialValue: source, showTitles: false });
+    mountArenaVisualizer(host, source, "static" in host.dataset);
 }
 
 for (const host of container.querySelectorAll<HTMLElement>("[data-strategy]")) {
     const source = host.dataset.strategy;
     if (!source) continue;
-    mountStrategyVisualizer(host, { initialValue: source, showTitles: false });
+    mountStrategyVisualizer(host, source, "static" in host.dataset);
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -111,11 +112,11 @@ function renderJustificationPointers(root: HTMLElement): void {
             const moveById = new Map(moves.map(m => [m.id, m]));
 
             const pointers: JustificationPointer[] = [];
-            for (const from of moves) {
-                const targetId = from.el.dataset.justifier;
-                if (!targetId) continue;
-                const to = moveById.get(targetId);
-                if (!to || to === from) continue;
+            for (const to of moves) {
+                const justifierId = to.el.dataset.justifier;
+                if (!justifierId) continue;
+                const from = moveById.get(justifierId);
+                if (!from || from === to) continue;
                 pointers.push({
                     from,
                     to,
@@ -244,3 +245,135 @@ function renderJustificationPointers(root: HTMLElement): void {
 }
 
 renderJustificationPointers(container);
+
+function bindNotePopovers(root: HTMLElement): void {
+    const triggers = [...root.querySelectorAll<HTMLAnchorElement>('a[data-footnote-ref], a[href^="#bib-"]')];
+    if (triggers.length === 0) return;
+
+    const popover = document.createElement("div");
+    popover.className = "note-popover";
+    popover.hidden = true;
+    document.body.append(popover);
+
+    let activeTrigger: HTMLAnchorElement | null = null;
+    let hideTimer: number | undefined;
+    let lastPointerType = "";
+
+    const cancelHide = () => {
+        if (hideTimer !== undefined) {
+            window.clearTimeout(hideTimer);
+            hideTimer = undefined;
+        }
+    };
+
+    const hide = () => {
+        cancelHide();
+        popover.hidden = true;
+        activeTrigger = null;
+    };
+
+    const scheduleHide = () => {
+        cancelHide();
+        hideTimer = window.setTimeout(hide, 180);
+    };
+
+    const position = (trigger: HTMLAnchorElement) => {
+        const pad = 12;
+        const gap = 8;
+        const vw = document.documentElement.clientWidth;
+        const vh = document.documentElement.clientHeight;
+        const triggerRect = trigger.getBoundingClientRect();
+        const popRect = popover.getBoundingClientRect();
+
+        const centeredLeft = triggerRect.left + triggerRect.width / 2 - popRect.width / 2;
+        const left = Math.max(pad, Math.min(vw - popRect.width - pad, centeredLeft));
+
+        const spaceAbove = triggerRect.top - pad - gap;
+        const spaceBelow = vh - triggerRect.bottom - pad - gap;
+        const placeAbove = spaceAbove >= popRect.height || spaceAbove >= spaceBelow;
+        const top = placeAbove
+            ? Math.max(pad, triggerRect.top - gap - popRect.height)
+            : Math.min(vh - popRect.height - pad, triggerRect.bottom + gap);
+
+        popover.style.left = `${Math.round(left + window.scrollX)}px`;
+        popover.style.top = `${Math.round(top + window.scrollY)}px`;
+    };
+
+    const show = (trigger: HTMLAnchorElement) => {
+        const href = trigger.getAttribute("href");
+        if (!href || !href.startsWith("#")) return;
+        const target = document.getElementById(decodeURIComponent(href.slice(1)));
+        if (!target) return;
+
+        cancelHide();
+        if (activeTrigger === trigger && !popover.hidden) {
+            position(trigger);
+            return;
+        }
+
+        const clone = target.cloneNode(true) as HTMLElement;
+        for (const backref of clone.querySelectorAll(".data-footnote-backref")) {
+            backref.remove();
+        }
+        popover.replaceChildren(...clone.childNodes);
+        popover.hidden = false;
+        activeTrigger = trigger;
+        renderJustificationPointers(popover);
+        position(trigger);
+    };
+
+    for (const trigger of triggers) {
+        trigger.addEventListener("pointerdown", event => {
+            lastPointerType = event.pointerType;
+        });
+        trigger.addEventListener("mouseenter", () => {
+            if (lastPointerType === "touch") return;
+            show(trigger);
+        });
+        trigger.addEventListener("mouseleave", scheduleHide);
+        trigger.addEventListener("focus", () => show(trigger));
+        trigger.addEventListener("blur", event => {
+            const next = event.relatedTarget as Node | null;
+            if (next && popover.contains(next)) return;
+            scheduleHide();
+        });
+        trigger.addEventListener("click", event => {
+            if (lastPointerType === "touch" && (popover.hidden || activeTrigger !== trigger)) {
+                event.preventDefault();
+                show(trigger);
+                return;
+            }
+            hide();
+        });
+    }
+
+    popover.addEventListener("mouseenter", cancelHide);
+    popover.addEventListener("mouseleave", scheduleHide);
+    popover.addEventListener("focusin", cancelHide);
+    popover.addEventListener("focusout", event => {
+        const next = event.relatedTarget as Node | null;
+        if (next && (popover.contains(next) || next === activeTrigger)) return;
+        scheduleHide();
+    });
+
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && !popover.hidden) {
+            hide();
+        }
+    });
+
+    document.addEventListener("pointerdown", event => {
+        if (popover.hidden) return;
+        const node = event.target as Node | null;
+        if (node && (popover.contains(node) || activeTrigger?.contains(node))) return;
+        hide();
+    });
+
+    window.addEventListener("resize", () => {
+        if (!popover.hidden && activeTrigger) {
+            position(activeTrigger);
+        }
+    });
+}
+
+bindNotePopovers(container);

@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
-const { arenaFromType, arenaRegionPath, arenaToStringAndTree, arenaToTree, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, layoutArena, typeToStringParts, unitLabel, visConfig } = await import("../dist/arena.js");
+const { arenaFromType, arenaRegionPath, arenaToStringAndTree, arenaToTree, buildDisplayVarMap, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, layoutArena, typeToStringParts, unitLabel, visConfig } = await import("../dist/arena.js");
 const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, layoutStrategySequenceTrees, layoutStrategyTrees, maximalSequences, plusStrategy, sequenceToStrategyTrees, sequencesFromTerm, strategyFromTerm, strategyTreesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
@@ -838,9 +838,10 @@ test("lays out context and result strategy trees with strictly one played node p
       const minResultLeft = Math.min(...panel.nodes.filter(n => n.side === "result").map(n => n.x - halfWidth(n)));
       assert.ok(minResultLeft - maxContextRight >= visConfig.treeGap - 1, source);
 
-      // Every back edge points strictly upward; every unplayed forward edge points strictly downward
+      // Every rendered justification edge (`backEdges`) and unplayed arena edge points strictly downward (forward)
       for (const edge of panel.backEdges) {
-        assert.ok(edge.source.y > edge.target.y, `Expected upward back edge in ${source}`);
+        assert.ok(edge.source.y < edge.target.y, `Expected forward-rendered back edge in ${source}`);
+        assert.notEqual(edge.target.data.backEdge, undefined, `Expected backEdge metadata on target in ${source}`);
       }
       for (const edge of panel.unplayedEdges) {
         assert.ok(edge.source.y < edge.target.y, `Expected downward unplayed edge in ${source}`);
@@ -1277,4 +1278,28 @@ test("computes addition strategies via partial left pairing composed with PLUS",
   assert.deepEqual(nestedSeq[1].label, { kind: "literal", value: 0 });
   assert.deepEqual(nestedSeq[3].label, { kind: "add", left: nestedSeq[2].label, right: { kind: "literal", value: 1 } });
   assert.deepEqual(nestedSeq[5].label, nestedSeq[4].label);
+});
+
+test("remaps displayed variable indices from 0 without mutating internal NatVarLabel indices", () => {
+  const v1 = { kind: "natVar", index: 42 };
+  const v2 = { kind: "natVar", index: 17 };
+  const v3 = { kind: "natVar", index: 99 };
+  const labels = [
+    unitLabel,
+    { kind: "pair", left: v1, right: v2 },
+    { kind: "add", left: v1, right: v2 },
+    v3,
+  ];
+  const varMap = buildDisplayVarMap(labels);
+  assert.deepEqual([...varMap.entries()], [[42, 0], [17, 1], [99, 2]]);
+
+  // Internal indices remain intact
+  assert.equal(v1.index, 42);
+  assert.equal(v2.index, 17);
+  assert.equal(v3.index, 99);
+
+  const fmt = label => getLabelParts(label, varMap).map(p => (p.subscript ? `_${p.text}` : p.text)).join("");
+  assert.equal(fmt(labels[1]), "<n_0, n_1>");
+  assert.equal(fmt(labels[2]), "n_0 + n_1");
+  assert.equal(fmt(labels[3]), "n_2");
 });
