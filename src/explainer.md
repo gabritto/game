@@ -180,7 +180,7 @@ We can visualize the arena $Nat \Rightarrow Nat$, which dictates the moves allow
 In the visualization above, instead of trying to show an infinite number of nodes corresponding to each natural number move, we show an aggregate node that represents all natural number moves.
 This aggregate node is labeled with metavariable $n$, akin to our previous usage of metavariables to represent different instances of an interaction. Independent metavariables are labeled with different indices, so $n_{1}$ and $n_{2}$ can each be replaced by different natural numbers.
 
-Another point worth of note in our definition of $\Rightarrow$ is that, once an arena $A$ is used as the *domain* of operator $\Rightarrow$, its Opponent and Proponent labels are reversed, and we refer to this arena with reversed labels as $\overline{A}$.
+An important point in our definition of $\Rightarrow$ is that when an arena $A$ is used as the *domain* of operator $\Rightarrow$, its Opponent and Proponent labels are reversed, and we refer to this arena with reversed labels as $\overline{A}$.
 This means that term and context switch roles on the left side of such an arrow.
 It's easier to understand why if we consider an interaction for a program with a higher-order function, such as $\cdot \vdash \lambda f : nat \to nat .\, f \; 0 : (nat \to nat) \to nat$:
 
@@ -315,51 +315,177 @@ Formally, given arenas $A$ and $B$, a justified sequence from $A$ to $B$ is a se
 - $m_0$ is an initial move in $\overline{A}$, and it is unjustified;
 - There is at most one other unjustified move $m_j$ in $m_0 m_1 m_2 \ldots m_{n}$, and that $m_j$ must be an initial move in $B$.
 - If $m_i$ is a Question, then there is at most one $j$ such that $m_j$ is an Answer and $i \curvearrowright j$ (a question is answered at most once);
-- If $m_{i-1}$ is an Opponent move, then $m_{i}$ is a Proponent move, and vice-versa (players alternate)[^alternation][^visibility].
-
-[^alternation]: We add this restriction here because we are going to interpret a programming language that has a sequential evaluation strategy. If instead our language had some form of concurrency, we would lift this alternation restriction.
-[^visibility]: There is another condition we impose on justified sequences, called visibility, which imposes additional restrictions on what moves a move can justify, but we'll omit it in this guide.
 
 A justified sequence is always from some arena $A$ to some arena $B$ because, as our previous examples implied, it is always the interaction between a term and its context as a program runs, such that arena $A$ is the context arena (the interpretation of the context type), and arena $B$ is the term arena (the interpretation of the term's type).
 
-We can now define a strategy.
-Given arenas $A$ and $B$, a strategy $\sigma$ from $A$ to $B$ is a set of justified sequences from $A$ to $B$ such that:
-- (Prefix-closedness) If $s\,m \in \sigma$, then $s \in \sigma$ (any prefix of a justified sequence in the strategy is also in the strategy);
-- (Determinacy) If $s$ ends in an Opponent move (implying the next move is a P-move), then $s\,m, s\,n \in \sigma$ implies $m = n$ (a Proponent move is completely determined by the history of moves so far)[^determinism];
-- (Completeness) If $s \in \sigma$ is empty or ends with a Proponent move (implying the next move is an O-move), and if $s\,m$ is a justified sequence, then $s\,m \in \sigma$ (Opponent can play any valid move)[^innocence].
+Our definition of justified sequences place basic constraints on sequences of moves to make sure the justification pointers are meaningful and the sequencing respects the arenas, but to make sure those sequences only capture interactions that can occur in our language, we need to further constrain what we consider a **legal sequence**:
 
-[^determinism]: In the same vein as alternation, we add this restriction because we are going to interpret a programming language that is deterministic. We would lift this restriction to model a non-deterministic language.
-[^innocence]: There is another condition we impose on strategies, called innocence, which further constraints which past moves determine a Proponent move , but we'll also omit it in this guide.
+A legal sequence from $A$ to $B$ is a justified sequence $m_0 m_1 \ldots m_{n}$ such that:
+- (Alternation) If $m_{i-1}$ is an Opponent move, then $m_{i}$ is a Proponent move, and vice-versa (players alternate);[^alternation]
+- (Well-bracketing) Suppose $m_j$ is an Answer, and $i \curvearrowright j$, that is, $m_j$ answers $m_i$. Then, for any $m_k$ where $i < k < j$ and $m_k$ is a question, then there must be an $l < j$ such that $m_l$ is an Answer and $k \curvearrowright l$, that is, $m_l$ answers $m_k$ (a player answers questions in the opposite order in which they were asked).[^well-bracketing][^visibility].
+
+[^alternation]: We add this restriction here because we are interpreting a programming language that has a sequential evaluation strategy. If instead our language had some form of concurrency, we would lift this restriction.
+[^well-bracketing]: We add this restriction here because we are interpreting a programming language that has no control flow operators that can change the typical order in which functions are called and return: we must return from function called the latest. If instead our language had continuations or exceptions, we would lift this restriction.
+[^visibility]: There is another condition we impose on justified sequences, called visibility, which imposes additional restrictions on what moves a move can justify, but we'll omit it in this guide.
+
+We can now define a strategy.
+Given arenas $A$ and $B$, a strategy $\sigma$ from $A$ to $B$ is a set of legal sequences from $A$ to $B$ such that:
+- (Prefix-closedness) If $s\,m \in \sigma$, then $s \in \sigma$ (any prefix of a legal sequence in the strategy is also in the strategy);
+- (Determinacy) If $s$ ends in an Opponent move (implying the next move is a P-move), then $s\,m, s\,n \in \sigma$ implies $m = n$ (a Proponent move is completely determined by the history of moves so far)[^determinism];
+- (Completeness) If $s \in \sigma$ is empty or ends with a Proponent move (implying the next move is an O-move), and if $s\,m$ is a legal sequence, then $s\,m \in \sigma$ (Opponent can play any valid move)[^innocence].
+
+[^determinism]: In the same vein as alternation, we add this restriction because we are interpreting a programming language that is deterministic. We would lift this restriction to model a non-deterministic language.
+[^innocence]: There is another condition we impose on strategies, called innocence, which further constrains which past moves determine a Proponent move, but we'll also omit it in this guide.
+
+We have been visualizing arenas as forests so far, and now we can think about how to visualize strategies in a similar way.
+A strategy is a set of legal sequences, and we can think of each legal sequence from $A$ to $B$ as a sequence of nodes in the arena graphs of $\overline{A}$ and $B$, and we can think of the justification pointers as justification edges between the nodes of the sequence.
+But because a legal sequence's justification relation must respect the enabling relations of its arena, those justification edges are actually edges in the original graphs of those arenas, such that we can think of a legal sequence as subgraphs of the arena graphs of $\overline{A}$ and $B$.
+For instance, revisiting our previous example of program $\cdot \vdash \lambda f : nat \to nat .\, f \; 0 : (nat \to nat) \to nat$, we can visualize its corresponding strategy like this, reading the sequence top to bottom:
+
+<div data-strategy="|- \x: nat. x + 1"></div>
+
+Note that we're visualizing here only the maximal sequences in a strategy, but the strategy contains all of the prefixes of those sequences. 
 
 ## Language interpretation
 
-We can now begin interpreting programs of our language as strategies.
 Based on our definitions so far, we know how to interpret contexts and types.
 We can also state that, given a program $\Gamma \vdash t: \, T$, the interpretation of that program is a strategy from the arena that corresponds to $\Gamma$'s type to the arena that corresponds to $T$.
-We can write that as $\sem{\Gamma \vdash t: \, T} :\, \sem{\Gamma} \to \sem{T}$[^interpret-tree], where $\sigma : \, A \to B$ means $\sigma$ is a strategy from arena $A$ to arena $B$.
+We can write that as $\sem{\Gamma \vdash t: \, T} :\, \sem{\Gamma} \to \sem{T}$, where $\sigma : \, A \to B$ means $\sigma$ is a strategy from arena $A$ to arena $B$.
+A subtle point perhaps obscured by this notation is that we define our interpretation $\sem{\Gamma \vdash t: \, T}$ of programs inductively on typing derivations, that is, on the tree of typing rules that concludes with $\Gamma \vdash t: \, T$.
 
-[^interpret-tree]: A subtle point perhaps obscured by our notation is that we define our interpretation $\sem{\Gamma \vdash t: \, T}$ of programs on typing derivations, that is, on the tree of typing rules that concludes with $\Gamma \vdash t: \, T$.
-
-Our approach to defining the interpretation of programs as strategies will be similar to what we did for types and arenas: we'll look at each construct in our programming language and define the strategy operators that we need to interpret it.
+We can now begin interpreting programs of our language as strategies.
+Our approach to defining this interpretation is compositional: like we did for types and arenas, we'll look at each syntax construct of our programming language and define how to interpret it in terms of syntax we already know how to interpret, and some strategy operators we'll define along the way.
 
 ### Constants
 
-- unit and nat
+The constants in our language are interpreted as strategies with a single justified sequence, where the context play its initial move, and the term responds by playing the move that corresponds to the constant:
+
+$$
+\begin{array}{rcll}
+\sem{\Gamma \vdash n : \text{nat}} &=& \{\varepsilon\} \cup \{\, m,\; m\:n \mid \cdot \vdash_{\sem{\Gamma}} m \,\} & : \sem{\Gamma} \to Nat \\[0.4em]
+\sem{\Gamma \vdash () : \text{unit}} &=& \{\varepsilon\} \cup \{\, m,\; m\:* \mid \cdot \vdash_{\sem{\Gamma}} m \,\} & : \sem{\Gamma} \to \mathbbm{1}
+\end{array}
+$$
+
+For instance, the program $\cdot \vdash 13: nat$ is interpreted as the strategy $\{ \varepsilon, *, *\:13  \}$.
+We can visualize it like this:
+
+<div data-strategy="|- 13"></div>
 
 ### Variables
 
-- copycat
+When a term refers to a variable, we can think of the behavior of that variable as being *copied* from the behavior of whatever value the variable is bound to in the context.
+For instance, consider program $x: nat \vdash x$.
+The interpretation of this program is the set of all interactions where the context says, "Give me the evaluation result for the context where $x = n$", and the term responds, "The result is $n$", so that the term merely *copies* whatever value $x$ has.
+We call that a copycat behavior.
+
+We'll interpret variables as a strategy $\pi_i$ that has copycat behavior of copying the appropriate variable from the context's list of variables.
+For such, we define $\pi_i$ as a strategy that copies the $i$-th variable in the context:
+
+Given arenas $A_1, \ldots, A_k$ and $1 \le i \le k$, write $A_i^l$ for the $i$-th component of the domain $A_1 \otimes \cdots \otimes A_k$ and $A_i^r$ for the codomain $A_i$.
+We define $\pi_i : A_1 \otimes \cdots \otimes A_k \to A_i$ inductively as the smallest set of legal sequences such that:
+
+- $\varepsilon \in \pi_i$ (the empty sequence is in $\pi_i$);
+- If $s \in \pi_i$ has even length and $s\:m$ is a legal sequence from $A_1 \otimes \cdots \otimes A_k$ to $A_i$, then $s\:m \in \pi_i$ (Opponent can play any legal move);
+- If $m_0 = \braket{x_1, \ldots, x_k} \in \pi_i$ (an initial Opponent move in $\overline{A_1 \otimes \cdots \otimes A_k}$), then $m_0\:x_i \in \pi_i$, where $x_i$ is the corresponding initial Proponent move in $A_i^r$ with no justifier (Proponent replies to the initial tuple move by copying its $i$-th component);
+- If $s \, m \in \pi_i$ with $s \, m$ of even length, then $s\,m \: m' \in \pi_i$, where $m' = m$ is the copy of $m$ in the opposite component ($A_i^r$ if $m$ is in $A_i^l$, or $A_i^l$ if $m$ is in $A_i^r$), with the justification pointer for $m'$ coming from the copy of the move that justifies $m$ (Proponent copies Opponent's move into the other occurrence of $A_i$, justified by the copycat counterpart of its justifier).
+
+Because contexts are interpreted as tensor products, we can think of $\pi_i$ as the $i$-th **projection**, and we define the interpretation of variables as:
+
+$$
+\sem{\Gamma \vdash x : T} = \pi_x : \sem{\Gamma} \to \sem{T}
+$$
+
+where $x: T \in \Gamma$ and $\pi_x$ is the appropriate projection onto $\sem{T}$.
+
+As an example, we can visualize the strategy $\sem{x: nat, y: nat \vdash y : nat}$ like this:
+
+<div data-strategy="x: nat, y: nat |- y"></div>
 
 ### Abstraction
 
-- currying
+When interpreting abstraction, we'll follow the structure of the corresponding typing rule:
+
+$$
+\begin{gathered}
+\dfrac{\Gamma, x : T_1 \vdash t : T_2}{\Gamma \vdash \lambda x : T_1.\, t : T_1 \to T_2}\;\text{\small (T-Abs)}
+\end{gathered}
+$$
+
+This means we'll interpret an abstraction with this structure:
+
+$$
+\sem{\Gamma \vdash \lambda x : T_1.\, t : T_1 \to T_2} =\: ??(\sem{\Gamma, x : T_1 \vdash t : T_2}) : \sem{\Gamma} \to (\sem{T_1} \Rightarrow \sem{T_2})
+$$
+
+While $\Gamma, x : T_1 \vdash t : T_2$ should have a similar behavior to $\Gamma \vdash \lambda x : T_1.\, t : T_1 \to T_2$, some adjustments are needed: $\sem{\Gamma, x : T_1 \vdash t : T_2}$ is a strategy from $\sem{\Gamma} \otimes \sem{T_1}$ to $\sem{T_2}$, while we need a strategy from $\sem{\Gamma}$ to $\sem{T_1} \Rightarrow \sem{T_2}$.
+
+To do this adjustment, we'll define the **currying operator**:
+
+Given arenas $C, A, B$ and a strategy $\sigma : C \otimes A \to B$, we define $p\lambda(\sigma) : C \to (A \Rightarrow B)$ inductively as the smallest set of legal sequences such that:
+
+- $\varepsilon \in p\lambda(\sigma)$ (the empty sequence is in $p\lambda(\sigma)$);
+- If $s \in p\lambda(\sigma)$ has even length and $s\:m$ is a legal sequence from $C$ to $A \Rightarrow B$, then $s\:m \in p\lambda(\sigma)$ (Opponent can play any legal move);
+- If $m_C \in p\lambda(\sigma)$ (an initial Opponent move in $\overline{C}$), then $m_C\:* \in p\lambda(\sigma)$, where $*$ is the initial Proponent move in $A \Rightarrow B$ with no justifier (Proponent immediately responds to the initial Opponent move with $*$ to indicate a function value result);
+- If $m_C\:*\:m_A \in p\lambda(\sigma)$ and $\braket{m_C, m_A}\:s \in \sigma$, then $m_C\:*\:m_A\:s \in p\lambda(\sigma)$ (once Opponent supplies an argument $m_A$ justified by $*$, the rest of the sequence is copied from $\sigma$)[^multi-call].
+
+[^multi-call]: If Opponent calls the function more than once (by playing additional initial moves of $A$ justified by $*$), $p\lambda(\sigma)$ runs an independent copy of $\sigma$ for each call, sharing $m_C$.
+
+With the currying operator defined, we interpret abstraction as:
+
+$$
+\sem{\Gamma \vdash \lambda x : T_1.\, t : T_1 \to T_2} = p\lambda(\sem{\Gamma, x : T_1 \vdash t : T_2}) : \sem{\Gamma} \to (\sem{T_1} \Rightarrow \sem{T_2})
+$$
+
+where $\sem{\Gamma, x : T_1 \vdash t : T_2} : \sem{\Gamma} \otimes \sem{T_1} \to \sem{T_2}$.
 
 ### Application
+
+Like we did for abstraction, when interpreting application, we'll follow the structure of the corresponding typing rule:
+
+$$
+\begin{gathered}
+\dfrac{\Gamma \vdash t_1 : T_1 \to T_2 \qquad \Gamma \vdash t_2 : T_1}{\Gamma \vdash t_1\; t_2 : T_2}\;\text{\small (T-App)}
+\end{gathered}
+$$
+
+This means we'll interpret an application with this structure:
+
+$$
+\sem{\Gamma \vdash t_1\; t_2 : T_2} =\: ??(\sem{\Gamma \vdash t_1 : T_1 \to T_2}, \sem{\Gamma \vdash t_2 : T_1})
+$$
+
+To understand the idea behind how application behaves, let's first look at an example.
+Say we want to interpret $\cdot \vdash (\lambda x: nat.\, x)\, 0: nat$.
+Let's look at the shape of the justified sequences from $\sem{\cdot \vdash (\lambda x: nat.\, x)}$ and $\sem{\cdot \vdash 0}$:
+
+$$
+\begin{array}{cccc}
+\move{0}{*} & \move{1}{*} & \jmove{2}{1}{n} & \jmove{3}{2}{n} \\
+O & P & O & P \\[1em]
+* & & 0 & \\
+O & & P & \\
+\end{array}
+$$
+
+TODO: HERE: continue with idea behind eval; then explain pairing as "putting those two strategies together, following left-to-right eager evaluation"
 
 - pairing
 - eval
 
+$$
+\sem{\Gamma \vdash t_1\; t_2 : T_2} = \lpair{\sem{\Gamma \vdash t_1 : T_1 \to T_2}}{\sem{\Gamma \vdash t_2 : T_1}} ; \mathrm{ev} : \sem{\Gamma} \to \sem{T_2}
+$$
+
+where $\sem{\Gamma \vdash t_1 : T_1 \to T_2} : \sem{\Gamma} \to (\sem{T_1} \Rightarrow \sem{T_2})$ and $\sem{\Gamma \vdash t_2 : T_1} : \sem{\Gamma} \to \sem{T_1}$.
+
 ### Addition
+
+$$
+\sem{\Gamma \vdash t_1 + t_2 : \text{nat}} = \lpair{\sigma_1}{\sigma_2} ; \mathrm{plus} : \sem{\Gamma} \to Nat
+$$
+
+where $\sigma_1 = \sem{\Gamma \vdash t_1 : \text{nat}} : \sem{\Gamma} \to Nat$ and $\sigma_2 = \sem{\Gamma \vdash t_2 : \text{nat}} : \sem{\Gamma} \to Nat$.
 
 
 ===
@@ -368,7 +494,8 @@ TODO: a putting it all together recap of the formal definitions? maybe side-by-s
 
 TODO: link to a playground with the standalone vises.
 
-## Acknowledgement
+## Acknowledgements
+- ron & tamara
 - honda & al for definitions, and generic figure on => and \otimes
 - abramsky & mccusker for grid layout of arenas as columns, sequencing via rows
 - murowski paper for using dialogue

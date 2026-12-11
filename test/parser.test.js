@@ -19,7 +19,7 @@ registerHooks({
 });
 
 const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
-const { arenaFromType, arenaRegionPath, arenaToStringAndTree, arenaToTree, buildDisplayVarMap, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, indexArenaStringPaths, labelToString, layoutArena, typeToStringParts, unitLabel, visConfig } = await import("../dist/arena.js");
+const { arenaFromType, arenaRegionPath, arenaToStringAndTree, arenaToTree, buildDisplayVarMap, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, getLabelTokens, indexArenaStringPaths, labelToString, layoutArena, typeToStringParts, unitLabel, visConfig } = await import("../dist/arena.js");
 const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, layoutStrategySequenceTrees, layoutStrategyTrees, maximalSequences, plusStrategy, sequenceToStrategyTrees, sequencesFromTerm, strategyFromTerm, strategyTreesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
@@ -1137,6 +1137,13 @@ test("stacks maximal strategy sequences vertically with each arena header separa
 
   const layout = layoutStrategyTrees(sequenceTrees, paths);
   assert.equal(layout.panels.length, sequenceTrees.length);
+
+  // Type colon sits centered horizontally above the first panel's arena header string
+  const firstHeaderMinX = Math.min(...layout.panels[0].headerTokens.map(token => token.x - token.width / 2));
+  const firstHeaderMaxX = Math.max(...layout.panels[0].headerTokens.map(token => token.x + token.width / 2));
+  assert.ok(layout.typeColon);
+  assert.ok(Math.abs(layout.typeColon.x - (firstHeaderMinX + firstHeaderMaxX) / 2) < 1e-6);
+  assert.ok(layout.typeColon.y < layout.panels[0].headerY - visConfig.headerBoxHeight / 2);
 
   for (let i = 0; i < layout.panels.length; i++) {
     const panel = layout.panels[i];

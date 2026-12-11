@@ -141,13 +141,7 @@ export function bindStrategyVisualizer(options: VisualizerBindings): void {
             const syntax = document.createElement("p");
             syntax.className = "syntax-output";
             if (syntaxId) syntax.id = syntaxId;
-            syntax.append(renderSyntaxParts([
-                ...typedTermToStrategyString(typedTerm),
-                { string: " : " },
-                ...from,
-                { string: " \u{2192} " },
-                ...to,
-            ], paths));
+            syntax.append(renderSyntaxParts(typedTermToStrategyString(typedTerm), paths));
 
             const sequences = document.createElement("div");
             sequences.className = "strategy-sequences";
@@ -223,13 +217,7 @@ export function mountStrategyVisualizer(host: HTMLElement, source: string, isSta
 
             const syntax = document.createElement("p");
             syntax.className = "syntax-output";
-            syntax.append(renderSyntaxParts([
-                ...typedTermToStrategyString(typedTerm),
-                { string: " : " },
-                ...from,
-                { string: " \u{2192} " },
-                ...to,
-            ], paths));
+            syntax.append(renderSyntaxParts(typedTermToStrategyString(typedTerm), paths));
 
             const sequencesTitle = document.createElement("div");
             sequencesTitle.className = "vis-side-title vis-side-title-graph";

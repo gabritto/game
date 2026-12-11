@@ -27,6 +27,7 @@ const katexMacros: NonNullable<RehypeKatexOptions["macros"]> = {
     "\\move": "\\htmlData{move=#1}{#2}",
     "\\jmove": "\\htmlData{move=#1,justifier=#2}{#3}",
     "\\sem": "\\llbracket #1 \\rrbracket",
+    "\\lpair": "\\langle\\!\\langle #1, #2 \\rangle\\!\\rangle_l",
 };
 
 function markdownMathPlugin(): Plugin {
@@ -85,6 +86,7 @@ export default defineConfig({
                 main: fileURLToPath(new URL("./index.html", import.meta.url)),
                 arena: fileURLToPath(new URL("./arena.html", import.meta.url)),
                 strategy: fileURLToPath(new URL("./strategy.html", import.meta.url)),
+                strategyExplore: fileURLToPath(new URL("./strategy-explore.html", import.meta.url)),
             },
         },
     },

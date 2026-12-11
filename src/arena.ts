@@ -295,10 +295,11 @@ export const syntaxFontSize = 24;
 
 export const visConfig = {
     nodeRadius: 27,
-    innerRadius: 23,
+    innerRadius: 21,
     fontSize: 16,
+    highlightedVarFontScale: 1.4,
     unplayedNodeRadius: 20,
-    unplayedInnerRadius: 16,
+    unplayedInnerRadius: 14,
     unplayedFontSize: 12,
     unplayedPairGap: 10,
     debugFontSize: 10,
@@ -324,7 +325,7 @@ export const visConfig = {
     sideTitleWidth: 96,
     sideTitleGap: 16,
     edgeStrokeWidth: 2,
-    nodeStrokeWidth: 2,
+    nodeStrokeWidth: 2.5,
     rowDividerStrokeWidth: 2,
     rowDividerDashArray: "10 10",
     rowDividerOpacity: 0.10,
@@ -532,6 +533,125 @@ export function getLabelParts(label: Label, varMap?: ReadonlyMap<VarIndex, numbe
 
 export function labelToString(label: Label): string {
     return getLabelParts(label).filter(part => !part.subscript).map(part => part.text).join("");
+}
+
+export type LabelToken =
+    | { kind: "text"; text: string }
+    | { kind: "var"; base: string; subscript: string; varIndex: VarIndex };
+
+export function getLabelTokens(
+    label: Label,
+    varMap?: ReadonlyMap<VarIndex, number>,
+): LabelToken[] {
+    switch (label.kind) {
+        case "unit":
+        case "literal":
+            return [{ kind: "text", text: String(label.value) }];
+        case "natVar":
+            return [{
+                kind: "var",
+                base: "n",
+                subscript: String(varMap?.get(label.index) ?? label.index),
+                varIndex: label.index,
+            }];
+        case "pair":
+            return [
+                { kind: "text", text: "<" },
+                ...getLabelTokens(label.left, varMap),
+                { kind: "text", text: ", " },
+                ...getLabelTokens(label.right, varMap),
+                { kind: "text", text: ">" },
+            ];
+        case "add":
+            return [
+                ...getLabelTokens(label.left, varMap),
+                { kind: "text", text: " + " },
+                ...getLabelTokens(label.right, varMap),
+            ];
+        default:
+            return assertNever(label);
+    }
+}
+
+export function renderNodeLabelText(
+    textEl: d3.Selection<SVGTextElement, unknown, null, undefined>,
+    label: Label,
+    varMap: ReadonlyMap<VarIndex, number> | undefined,
+    scopeKey: string | number = 0,
+): void {
+    for (const token of getLabelTokens(label, varMap)) {
+        if (token.kind === "text") {
+            textEl.append("tspan")
+                .attr("baseline-shift", "baseline")
+                .text(token.text);
+        } else {
+            const varSpan = textEl.append("tspan")
+                .attr("class", "label-var")
+                .attr("data-var-key", `${scopeKey}:${token.varIndex}`)
+                .attr("baseline-shift", "baseline")
+                .text(token.base);
+            varSpan.append("tspan")
+                .attr("baseline-shift", "sub")
+                .attr("font-size", "70%")
+                .text(token.subscript);
+        }
+    }
+}
+
+export function bindLinkedVarHighlights(
+    svg: d3.Selection<SVGSVGElement, undefined, null, undefined>,
+): void {
+    const svgNode = svg.node();
+    if (!svgNode) return;
+
+    const groups = new Map<string, SVGTSpanElement[]>();
+    for (const span of svgNode.querySelectorAll<SVGTSpanElement>("tspan.label-var[data-var-key]")) {
+        const key = span.dataset.varKey;
+        if (!key) continue;
+        const list = groups.get(key);
+        if (list) {
+            list.push(span);
+        } else {
+            groups.set(key, [span]);
+        }
+    }
+
+    const scale = visConfig.highlightedVarFontScale;
+    const setHighlighted = (spans: readonly SVGTSpanElement[], active: boolean) => {
+        for (const span of spans) {
+            span.classList.toggle("label-var-highlighted", active);
+            if (active) {
+                span.setAttribute("font-size", `${scale}em`);
+            } else {
+                span.removeAttribute("font-size");
+            }
+        }
+    };
+
+    for (const spans of groups.values()) {
+        if (spans.length < 2) continue;
+
+        for (const span of spans) {
+            span.classList.add("label-var-linked");
+
+            // If this variable is the sole token in its node's label, let hovering anywhere
+            // inside the node's shape also trigger linked highlighting.
+            const textEl = span.parentElement;
+            const nodeGroup = textEl?.parentElement;
+            const isSoleToken = textEl !== null && textEl.childElementCount === 1;
+            const trigger: Element = isSoleToken && nodeGroup ? nodeGroup : span;
+
+            if (trigger === nodeGroup) {
+                nodeGroup.classList.add("label-var-linked-node");
+                for (const shape of nodeGroup.querySelectorAll<SVGElement>("circle, rect")) {
+                    shape.setAttribute("pointer-events", "all");
+                }
+            }
+
+            trigger.addEventListener("mouseenter", () => setHighlighted(spans, true));
+            trigger.addEventListener("mouseleave", () => setHighlighted(spans, false));
+        }
+    }
 }
 
 export function buildArenaHierarchy<T extends ArenaLayoutNode>(
@@ -1426,12 +1546,11 @@ export function visArena(
         .attr("text-anchor", "middle")
         .attr("font-family", fontFamily)
         .attr("font-size", fontSize)
-        .selectAll("tspan")
-        .data(node => getLabelParts(node.data.label, displayVarMap))
-        .join("tspan")
-        .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
-        .attr("font-size", part => part.subscript ? "70%" : null)
-        .text(part => part.text);
+        .each(function (node) {
+            renderNodeLabelText(d3.select(this), node.data.label, displayVarMap, 0);
+        });
+
+    bindLinkedVarHighlights(svg);
 
     // == Legend ==
     const legend = svg.append("g")

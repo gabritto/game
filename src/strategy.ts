@@ -3,10 +3,10 @@ import * as d3 from "d3";
 import {
     type ArenaTree, type Arena, type ArenaPath, type ArenaString, type ArenaPathIndex, type Label, type NatVarLabel,
     type EdgePoint, type HeaderToken, type RoutedEdgeGeometry,
-    arenaEdgeLine, arenaFromType, arenaRegionPath, arenaToTree, buildDisplayVarMap,
-    estimateHeaderTokenWidth, layoutArenaColumns, newVar, renderArenaHeaderTokens,
+    arenaEdgeLine, arenaFromType, arenaRegionPath, arenaToTree, bindLinkedVarHighlights, buildDisplayVarMap,
+    estimateHeaderTokenWidth, layoutArenaColumns, newVar, renderArenaHeaderTokens, renderNodeLabelText,
     routeGraphEdge, shiftArenaBlock, unitLabel, arenaToStringAndTree,
-    getArenaBackgroundRegions, getArenaColorStops, getLabelParts, indexArenaStringPaths, typeToStringParts,
+    getArenaBackgroundRegions, getArenaColorStops, indexArenaStringPaths, typeToStringParts,
     visConfig,
     type VarIndex,
     type TypeString,
@@ -2646,6 +2646,7 @@ export type StrategyLayout = {
     nodes: PositionedStrategyNode[];
     regions: PositionedStrategyRegion[];
     headerTokens: PositionedHeaderToken[];
+    typeColon?: { x: number; y: number };
     rowDividers: StrategyRowDivider[];
     backEdges: RoutedStrategyEdge[];
     unplayedEdges: RoutedStrategyEdge[];
@@ -2669,6 +2670,7 @@ export function layoutStrategyTrees(
         legendHeight,
     } = visConfig;
     const legendWidth = 320;
+    const colonGap = 4;
 
     const rawPanels = sequenceTrees.map(entry => layoutStrategySequenceTrees(entry, paths));
     const sharedMinX = rawPanels.length > 0 ? Math.min(...rawPanels.map(panel => panel.minX)) : 0;
@@ -2682,7 +2684,9 @@ export function layoutStrategyTrees(
     const backEdges: RoutedStrategyEdge[] = [];
     const unplayedEdges: RoutedStrategyEdge[] = [];
 
-    let cursorY: number = margin;
+    const hasHeader = rawPanels.length > 0 && rawPanels[0].headerTokens.length > 0;
+    const colonY = headerBoxHeight / 2;
+    let cursorY: number = hasHeader ? headerBoxHeight + colonGap : margin;
     let maxRight = 0;
 
     for (let i = 0; i < rawPanels.length; i++) {
@@ -2764,6 +2768,14 @@ export function layoutStrategyTrees(
         maxRight = Math.max(maxRight, panel.maxX + dx);
     }
 
+    let typeColon: { x: number; y: number } | undefined;
+    if (hasHeader) {
+        const firstTokens = panels[0].headerTokens;
+        const headerMinX = Math.min(...firstTokens.map(token => token.x - token.width / 2));
+        const headerMaxX = Math.max(...firstTokens.map(token => token.x + token.width / 2));
+        typeColon = { x: (headerMinX + headerMaxX) / 2, y: colonY };
+    }
+
     const width = Math.max(legendWidth + margin * 2, maxRight + margin);
     const height = Math.max(160, cursorY + margin) + legendHeight;
 
@@ -2772,6 +2784,7 @@ export function layoutStrategyTrees(
         nodes,
         regions,
         headerTokens,
+        ...(typeColon ? { typeColon } : {}),
         rowDividers,
         backEdges,
         unplayedEdges,
@@ -2797,6 +2810,7 @@ export function visStrategyTrees(
     const {
         fontSize,
         unplayedFontSize,
+        headerFontSize,
         margin,
         edgeStrokeWidth,
         nodeStrokeWidth,
@@ -2816,6 +2830,7 @@ export function visStrategyTrees(
         nodes: allNodes,
         regions: allRegions,
         headerTokens: allHeaderTokens,
+        typeColon,
         rowDividers: allRowDividers,
         backEdges: allBackEdges,
         unplayedEdges: allUnplayedEdges,
@@ -2824,7 +2839,8 @@ export function visStrategyTrees(
     } = layoutStrategyTrees(sequenceTrees, paths);
 
     const nodeDisplayVarMaps = new Map<PositionedStrategyNode, Map<VarIndex, number>>();
-    for (const panel of panels) {
+    const nodePanelIndices = new Map<PositionedStrategyNode, number>();
+    panels.forEach((panel, panelIndex) => {
         const varMap = buildDisplayVarMap(
             [...panel.nodes]
                 .sort((a, b) => a.y - b.y || a.x - b.x)
@@ -2832,8 +2848,9 @@ export function visStrategyTrees(
         );
         for (const node of panel.nodes) {
             nodeDisplayVarMaps.set(node, varMap);
+            nodePanelIndices.set(node, panelIndex);
         }
-    }
+    });
 
     const svg = d3.create("svg")
         .attr("viewBox", `0 0 ${width} ${height}`)
@@ -2876,6 +2893,20 @@ export function visStrategyTrees(
         .append("path")
         .attr("d", "M0,-4L10,0L0,4Z")
         .attr("fill", "#000");
+
+    if (typeColon) {
+        svg.append("text")
+            .attr("class", "strategy-type-colon")
+            .attr("x", typeColon.x)
+            .attr("y", typeColon.y)
+            .attr("dominant-baseline", "central")
+            .attr("text-anchor", "middle")
+            .attr("font-family", fontFamily)
+            .attr("font-size", headerFontSize)
+            .attr("font-weight", "normal")
+            .attr("font-style", "normal")
+            .text(":");
+    }
 
     renderArenaHeaderTokens(svg, allHeaderTokens, paths, token => token.y, fontFamily, "strategy-headers", "strategy-header-token");
 
@@ -2976,12 +3007,16 @@ export function visStrategyTrees(
         .attr("text-anchor", "middle")
         .attr("font-family", fontFamily)
         .attr("font-size", node => node.data.sequenceIndex === undefined ? unplayedFontSize : fontSize)
-        .selectAll("tspan")
-        .data(node => getLabelParts(node.data.label, nodeDisplayVarMaps.get(node)))
-        .join("tspan")
-        .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
-        .attr("font-size", part => part.subscript ? "70%" : null)
-        .text(part => part.text);
+        .each(function (node) {
+            renderNodeLabelText(
+                d3.select(this),
+                node.data.label,
+                nodeDisplayVarMaps.get(node),
+                nodePanelIndices.get(node) ?? 0,
+            );
+        });
+
+    bindLinkedVarHighlights(svg);
 
     // == Legend ==
     const legend = svg.append("g")
@@ -3011,7 +3046,7 @@ export function visStrategyTrees(
     legend.selectAll("rect, circle")
         .attr("fill", "none")
         .attr("stroke", "#555")
-        .attr("stroke-width", nodeStrokeWidth);
+        .attr("stroke-width", 2);
     legend.selectAll("text")
         .data([
             { x: 16, label: "Questions" },
@@ -3033,7 +3068,7 @@ export function visStrategyTrees(
         .attr("r", 5)
         .attr("fill", "none")
         .attr("stroke", player => playerColors[player])
-        .attr("stroke-width", nodeStrokeWidth);
+        .attr("stroke-width", 2);
     playerLegend.append("text")
         .attr("x", 16)
         .attr("dominant-baseline", "middle")
@@ -3047,7 +3082,7 @@ export function visStrategyTrees(
         .attr("r", 3.5)
         .attr("fill", "none")
         .attr("stroke", "#555")
-        .attr("stroke-width", nodeStrokeWidth)
+        .attr("stroke-width", 2)
         .attr("opacity", unplayedOpacity);
     unplayedLegend.append("text")
         .attr("x", 16)
@@ -3124,12 +3159,14 @@ export function visSequences(
         y: margin + (vertical ? index * moveGap : track * trackGap),
     })));
     const sequenceDisplayVarMaps = new Map<PositionedSequenceNode, Map<VarIndex, number>>();
-    for (const sequence of positionedSequences) {
+    const sequenceIndices = new Map<PositionedSequenceNode, number>();
+    positionedSequences.forEach((sequence, seqIndex) => {
         const varMap = buildDisplayVarMap(sequence.map(move => move.label));
         for (const move of sequence) {
             sequenceDisplayVarMaps.set(move, varMap);
+            sequenceIndices.set(move, seqIndex);
         }
-    }
+    });
     const backEdges = positionedSequences.flatMap(sequence =>
         sequence.flatMap(node => {
             const justifier = node.back_edge === undefined ? undefined : sequence[node.back_edge];
@@ -3178,18 +3215,22 @@ export function visSequences(
     nodes.selectAll<SVGCircleElement | SVGRectElement, PositionedSequenceNode>("circle, rect")
         .attr("fill", "white")
         .attr("stroke", node => playerColors[node.op])
-        .attr("stroke-width", 2);
+        .attr("stroke-width", visConfig.nodeStrokeWidth);
     nodes.append("text")
         .attr("dominant-baseline", "middle")
         .attr("text-anchor", "middle")
         .attr("font-family", getComputedStyle(document.body).fontFamily)
         .attr("font-size", visConfig.fontSize)
-        .selectAll("tspan")
-        .data(move => getLabelParts(move.label, sequenceDisplayVarMaps.get(move)))
-        .join("tspan")
-        .attr("baseline-shift", part => part.subscript ? "sub" : "baseline")
-        .attr("font-size", part => part.subscript ? "70%" : null)
-        .text(part => part.text);
+        .each(function (move) {
+            renderNodeLabelText(
+                d3.select(this),
+                move.label,
+                sequenceDisplayVarMaps.get(move),
+                sequenceIndices.get(move) ?? 0,
+            );
+        });
+
+    bindLinkedVarHighlights(svg);
 
     return svg.node()!;
 }
