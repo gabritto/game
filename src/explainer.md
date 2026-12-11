@@ -73,7 +73,7 @@ $$
 We can read this interaction as the context (O) saying, "Give me the evaluation result for the empty context", and the term (P) saying, "The result is 13".
 The set of all such interactions between a context and a term is called a **strategy**.
 
-The moves a player is allowed to play is determined by **arenas**.
+The moves a player is allowed to play are determined by **arenas**.
 Arenas are defined by interpreting the types of our programming language.
 In the example above, the moves used in the sequence are $*$ and $13$.
 The term $13$ has type $nat$, which is interpreted as an arena called $Nat$, and $Nat$ allows the player (P) to play any natural number as a move.
@@ -102,7 +102,7 @@ So the interaction above is actually a set of interactions, one for each $n \in 
 In the example, the moves that can be played by Opponent and Proponent when evaluating the term are dictated by the type of the term, $nat \to nat$, which is interpreted as an arena called $Nat \Rightarrow Nat$.
 Arena $Nat \Rightarrow Nat$ defines that first, the term (P) can play only move $*$ (meaning "the result is a function").
 Then, this arena says that this move _enables_ one move for each natural number that the context (O) can play to ask for a result ("what's the result for argument $n$?").
-Finally, each of these moves in turn enable one move for each natural number that the term (P) can play to answer Opponent's question ("the function result is $n+1$").
+Finally, each of these moves in turn enables one move for each natural number that the term (P) can play to answer Opponent's question ("the function result is $n+1$").
 The arrows in the sequence above are *justification pointers*: they point from an enabling move to the move it enabled.
 The strategy for the program $\cdot \vdash \lambda x : nat .\, x + 1 : nat \to nat$ then is the set of all the interactions that look like the one above, for $n = 0, 1, \ldots$.
 
@@ -115,7 +115,7 @@ Formally, an arena $A$ is a triple $\braket{M_{A}, \lambda_{A}, \vdash_{A}}$ whe
 - $M_{A}$ is a set of **moves**;
 - $\lambda_{A}: M_{A} \to \{O, P\} \times \{Q, A\}$ is a labeling function which labels each move as either **O**pponent or **P**roponent and either **Q**uestion or **A**nswer;
 - $~\vdash_{A}~\subseteq (M_{A} + \{\cdot\}) \times M_{A}$ is the enabling relation between moves (and special element&nbsp;$\cdot$), and it defines which moves enable which other moves (with $\cdot$ enabling initial moves). This relation must satisfy:
-  - $\cdot \vdash_{A} m \implies \lambda_{A}(m) = PA \land n \vdash_{A} m \implies n = \cdot$ (an initial move is always proponent answer, and no move enables it)
+  - $\cdot \vdash_{A} m \implies \lambda_{A}(m) = PA \land n \vdash_{A} m \implies n = \cdot$ (an initial move is always a proponent answer, and no move enables it)
   - $n \vdash_{A} m \land \lambda_{A}^{QA}(n) = A \implies \lambda_{A}^{QA}(m) = Q$ (answers are enabled by questions)
   - $n \vdash_{A} m \land n \neq \cdot \implies \lambda_{A}^{OP}(n) \neq \lambda_{A}^{OP}(m)$ (opponent moves enable proponent moves and vice versa).
 
@@ -126,12 +126,12 @@ More specifically, the labeling function first tells us which moves can be playe
 This, along with the restriction that Opponent moves can only enable Proponent moves and vice versa, means that the interactions captured by game semantics are the external ones, at the interface of term and context.
 If we for instance allowed instead that a Proponent move enable another Proponent move, we would then also possibly capture any internal interaction of the term with itself.
 The labeling function also tells us which moves are Questions and which are Answers.
-We'll see with more details in a later example that Question moves correspond to function calling, and answers roughly correspond to returns.
+We'll see in more detail in a later example that Question moves correspond to function calling, and answers roughly correspond to returns.
 
 Just as our programming language has base types $nat$ and $unit$, $Nat$ and $\mathbbm{1}$ are our base arenas.
 As we saw above, we interpret type $nat$ as arena $Nat = \braket{\mathbb{N}, \lambda_{Nat}(n) = PA, \cdot \vdash_{Nat} n}$.
 We write this as $\llbracket nat \rrbracket = Nat$.
-Similarly, we have $\llbracket unit \rrbracket$ is arena $\mathbbm{1} = \braket{\{*\}, \lambda_{\mathbbm{1}}(*) = PA, \cdot \vdash_{\mathbbm{1}} *}$.
+Similarly, we have that $\llbracket unit \rrbracket$ is arena $\mathbbm{1} = \braket{\{*\}, \lambda_{\mathbbm{1}}(*) = PA, \cdot \vdash_{\mathbbm{1}} *}$.
 
 And, as our language has type operators $\to$ and $\times$, we need to define corresponding arena operators $\Rightarrow$ and $\otimes$.
 
@@ -165,7 +165,7 @@ There's quite a lot in this definition, so it is easier to visualize this proces
 
 <div data-figure="arrow-construction"></div>
 
-The idea behind this definition is that each tree $A_i$ of $A$ gets its own copy of $B$ connected to its root,forming a tree $C_i$, and all of those trees are combined under a single special move $*$ which will be the only initial move for the arena.
+The idea behind this definition is that each tree $A_i$ of $A$ gets its own copy of $B$ connected to its root, forming a tree $C_i$, and all of those trees are combined under a single special move $*$ which will be the only initial move for the arena.
 This special move $*$ is needed because, in call-by-value game semantics, every value term needs to have an *initial* move that specifies what the value is, and for lambda values we use $*$ as this move.
 
 To understand why that is, let's revisit the dialogue corresponding to the interpretation of the program $\cdot \vdash \lambda x : nat .\, x + 1 : nat \to nat$:
@@ -179,7 +179,7 @@ Move $*$ corresponds to the Proponent saying, "The result is a function."
 The initial $*$ move enables all initial moves from $A$, which are now labeled as Questions; this amounts to allowing the Opponent to ask, "What's the function result for argument $n$?".
 And the moves that are initial in $A$, which are now labeled as questions, enable moves that are initial in $B$, which remain labeled as answers, allowing the Proponent to answer the Opponent with the result of calling the function, saying "The function result is $n+1$".
 
-We can visualize the arena $Nat \Rightarrow Nat$, which dictates the moves allowed for term $\lambda x : nat .\, x + 1$, looks like this:
+We can visualize the arena $Nat \Rightarrow Nat$, which dictates the moves allowed for term $\lambda x : nat .\, x + 1$, like this:
 
 <div data-arena="nat -> nat"></div>
 
@@ -319,20 +319,20 @@ Formally, given arenas $A$ and $B$, a justified sequence from $A$ to $B$ is a se
 - If $i \curvearrowright j$, then $i < j$ and $m_{i} \vdash_{\overline{A}} m_{j}$ or $m_{i} \vdash_{B} m_{j}$ (a move can only justify a future move, and a move can only justify moves it enables);
 - If $i \curvearrowright k$ and $j \curvearrowright k$, then $i = j$ (each move is justified by at most one move);
 - $m_0$ is an initial move in $\overline{A}$, and it is unjustified;
-- There is at most one other unjustified move $m_j$ in $m_0 m_1 m_2 \ldots m_{n}$, and that $m_j$ must be an initial move in $B$.
-- If $m_i$ is a Question, then there is at most one $j$ such that $m_j$ is an Answer and $i \curvearrowright j$ (a question is answered at most once);
+- There is at most one other unjustified move $m_j$ in $m_0 m_1 m_2 \ldots m_{n}$, and that $m_j$ must be an initial move in $B$;
+- If $m_i$ is a Question, then there is at most one $j$ such that $m_j$ is an Answer and $i \curvearrowright j$ (a question is answered at most once).
 
 A justified sequence is always from some arena $A$ to some arena $B$ because, as our previous examples implied, it is always the interaction between a term and its context as a program runs, such that arena $A$ is the context arena (the interpretation of the context type), and arena $B$ is the term arena (the interpretation of the term's type).
 
-Our definition of justified sequences place basic constraints on sequences of moves to make sure the justification pointers are meaningful and the sequencing respects the arenas, but to make sure those sequences only capture interactions that can occur in our language, we need to further constrain what we consider a **legal sequence**:
+Our definition of justified sequences places basic constraints on sequences of moves to make sure the justification pointers are meaningful and the sequencing respects the arenas, but to make sure those sequences only capture interactions that can occur in our language, we need to further constrain what we consider a **legal sequence**:
 
 A legal sequence from $A$ to $B$ is a justified sequence $m_0 m_1 \ldots m_{n}$ such that:
-- (Alternation) If $m_{i-1}$ is an Opponent move, then $m_{i}$ is a Proponent move, and vice-versa (players alternate);[^alternation]
-- (Well-bracketing) Suppose $m_j$ is an Answer, and $i \curvearrowright j$, that is, $m_j$ answers $m_i$. Then, for any $m_k$ where $i < k < j$ and $m_k$ is a question, then there must be an $l < j$ such that $m_l$ is an Answer and $k \curvearrowright l$, that is, $m_l$ answers $m_k$ (a player answers questions in the opposite order in which they were asked).[^well-bracketing][^visibility].
+- (Alternation) If $m_{i-1}$ is an Opponent move, then $m_{i}$ is a Proponent move, and vice versa (players alternate)[^alternation];
+- (Well-bracketing) Suppose $m_j$ is an Answer, and $i \curvearrowright j$, that is, $m_j$ answers $m_i$. Then, for any $m_k$ where $i < k < j$ and $m_k$ is a Question, there must be an $l < j$ such that $m_l$ is an Answer and $k \curvearrowright l$, that is, $m_l$ answers $m_k$ (a player answers questions in the opposite order in which they were asked)[^well-bracketing][^visibility].
 
 [^alternation]: We add this restriction here because we are interpreting a programming language that has a sequential evaluation strategy. If instead our language had some form of concurrency, we would lift this restriction.
-[^well-bracketing]: We add this restriction here because we are interpreting a programming language that has no control flow operators that can change the typical order in which functions are called and return: we must return from function called the latest. If instead our language had continuations or exceptions, we would lift this restriction.
-[^visibility]: There is another condition we impose on justified sequences, called visibility, which imposes additional restrictions on what moves a move can justify, but we'll omit it in this guide.
+[^well-bracketing]: We add this restriction here because we are interpreting a programming language that has no control flow operators that can change the typical order in which functions are called and return: we must return from the function called the latest. If instead our language had continuations or exceptions, we would lift this restriction.
+[^visibility]: There is another condition we impose on legal sequences, called visibility, which imposes additional restrictions on what moves a move can justify, but we'll omit it in this guide.
 
 We can now define a strategy.
 Given arenas $A$ and $B$, a strategy $\sigma$ from $A$ to $B$ is a set of legal sequences from $A$ to $B$ such that:
@@ -345,7 +345,7 @@ Given arenas $A$ and $B$, a strategy $\sigma$ from $A$ to $B$ is a set of legal 
 
 We have been visualizing arenas as forests so far, and now we can think about how to visualize strategies in a similar way.
 A strategy is a set of legal sequences, and we can think of each legal sequence from $A$ to $B$ as a sequence of nodes in the arena graphs of $\overline{A}$ and $B$, and we can think of the justification pointers as justification edges between the nodes of the sequence.
-But because a legal sequence's justification relation must respect the enabling relations of its arena, those justification edges are actually edges in the original graphs of those arenas, such that we can think of a legal sequence as subgraphs of the arena graphs of $\overline{A}$ and $B$.
+But because a legal sequence's justification relation must respect the enabling relations of its arenas, those justification edges are actually edges in the original graphs of those arenas, such that we can think of a legal sequence as subgraphs of the arena graphs of $\overline{A}$ and $B$.
 For instance, revisiting our previous example of program $\cdot \vdash \lambda f : nat \to nat .\, f \; 0 : (nat \to nat) \to nat$, we can visualize its corresponding strategy like this, reading the sequence top to bottom:
 
 <div data-strategy="|- \x: nat. x + 1"></div>
@@ -364,7 +364,7 @@ Our approach to defining this interpretation is compositional: like we did for t
 
 ### Constants
 
-The constants in our language are interpreted as strategies with a single justified sequence, where the context play its initial move, and the term responds by playing the move that corresponds to the constant:
+The constants in our language are interpreted as strategies with a single legal sequence, where the context plays its initial move, and the term responds by playing the move that corresponds to the constant:
 
 $$
 \begin{array}{rcll}
@@ -386,7 +386,7 @@ The interpretation of this program is the set of all interactions where the cont
 We call that a copycat behavior.
 
 We'll interpret variables as a strategy $\pi_i$ that has copycat behavior of copying the appropriate variable from the context's list of variables.
-For such, we define $\pi_i$ as a strategy that copies the $i$-th variable in the context:
+For that, we define $\pi_i$ as a strategy that copies the $i$-th variable in the context:
 
 Given arenas $A_1, \ldots, A_k$ and $1 \le i \le k$, write $A_i^l$ for the $i$-th component of the domain $A_1 \otimes \cdots \otimes A_k$ and $A_i^r$ for the codomain $A_i$.
 We define $\pi_i : A_1 \otimes \cdots \otimes A_k \to A_i$ inductively as the smallest set of legal sequences such that:
@@ -394,7 +394,7 @@ We define $\pi_i : A_1 \otimes \cdots \otimes A_k \to A_i$ inductively as the sm
 - $\varepsilon \in \pi_i$ (the empty sequence is in $\pi_i$);
 - If $s \in \pi_i$ has even length and $s\:m$ is a legal sequence from $A_1 \otimes \cdots \otimes A_k$ to $A_i$, then $s\:m \in \pi_i$ (Opponent can play any legal move);
 - If $m_0 = \braket{x_1, \ldots, x_k} \in \pi_i$ (an initial Opponent move in $\overline{A_1 \otimes \cdots \otimes A_k}$), then $m_0\:x_i \in \pi_i$, where $x_i$ is the corresponding initial Proponent move in $A_i^r$ with no justifier (Proponent replies to the initial tuple move by copying its $i$-th component);
-- If $s \, m \in \pi_i$ with $s \, m$ of even length, then $s\,m \: m' \in \pi_i$, where $m' = m$ is the copy of $m$ in the opposite component ($A_i^r$ if $m$ is in $A_i^l$, or $A_i^l$ if $m$ is in $A_i^r$), with the justification pointer for $m'$ coming from the copy of the move that justifies $m$ (Proponent copies Opponent's move into the other occurrence of $A_i$, justified by the copycat counterpart of its justifier).
+- If $s \, m \in \pi_i$ with $s \, m$ of odd length $\ge 3$, then $s\,m \: m' \in \pi_i$, where $m' = m$ is the copy of $m$ in the opposite component ($A_i^r$ if $m$ is in $A_i^l$, or $A_i^l$ if $m$ is in $A_i^r$), with the justification pointer for $m'$ coming from the copy of the move that justifies $m$ (Proponent copies Opponent's move into the other occurrence of $A_i$, justified by the copycat counterpart of its justifier).
 
 Because contexts are interpreted as tensor products, we can think of $\pi_i$ as the $i$-th **projection**, and we define the interpretation of variables as:
 
@@ -474,7 +474,7 @@ O & & P & \\
 \end{array}
 $$
 
-One way we could get a legal sequence for $\sem{\cdot \vdash (\lambda x: nat.\, x)\, 0: nat}$ is if we *match* the movements that represent the argument in both of the sequences above, and then *hide* them:
+One way we could get a legal sequence for $\sem{\cdot \vdash (\lambda x: nat.\, x)\, 0: nat}$ is if we *match* the moves that represent the argument in both of the sequences above, and then *hide* them:
 
 $$
 \begin{array}{cccc}
@@ -526,7 +526,7 @@ $$
 
 TODO: interactive view of composition
 
-Our definition of composition captures precisely the idea of matching intermediary movements of two sequences or strategies, and hiding those moves.
+Our definition of composition captures precisely the idea of matching intermediary moves of two sequences or strategies, and hiding those moves.
 But now we need to define two other parts.
 First, we need to define an operator that combines the function strategy and the argument strategy in one single strategy that contains the behavior of both.
 Then, this resulting strategy will be composed with a strategy we'll define that has the behavior of, through composition, matching the argument moves in sequences of both the function and the argument strategies, like we saw in the example above.
@@ -545,12 +545,12 @@ Given strategies $\sigma : C \to A$ and $\tau : C \to B$, we define $\lpair{\sig
 - If $m_C\:s_1\:m_A \in \sigma$ and $m_C\:s_2\:m_B \in \tau$ (where $s_1, s_2$ consist only of moves in $\overline{C}$ and $m_A, m_B$ are initial moves in $A$ and $B$), then $m_C\:s_1\:s_2\:\braket{m_A, m_B} \in \lpair{\sigma}{\tau}$, where $\braket{m_A, m_B}$ is the initial Proponent move in $A \otimes B$ with no justifier (once both $\sigma$ and $\tau$ are ready to answer, Proponent plays their combined initial move $\braket{m_A, m_B}$)[^pairing-totality];
 - If $s = m_C\:s_1\:s_2\:\braket{m_A, m_B}\:s' \in \lpair{\sigma}{\tau}$ has odd length, let $s_\sigma$ (resp. $s_\tau$) be the subsequence of moves in $s'$ belonging to $\sigma$'s interaction in $A$ and $\overline{C}$ (resp. $\tau$'s interaction in $B$ and $\overline{C}$). If the last move of $s'$ belongs to $\sigma$'s interaction and $m_C\:s_1\:m_A\:s_\sigma\:m \in \sigma$, then $s\:m \in \lpair{\sigma}{\tau}$; symmetrically, if it belongs to $\tau$'s interaction and $m_C\:s_2\:m_B\:s_\tau\:m \in \tau$, then $s\:m \in \lpair{\sigma}{\tau}$ (after $\braket{m_A, m_B}$, Proponent answers moves according to $\sigma$ or $\tau$)[^pairing-pointers].
 
-[^pairing-totality]: Even though our language doesn't have divergence, we can think of a strategy that doesn't respond with an initial move on its result arena as modeling divergence. As a consequence, this rule means if either $\sigma$ or $\tau$ diverge, then their pairing diverges too, which is consistent with call-by-value evaluation.
+[^pairing-totality]: Even though our language doesn't have divergence, we can think of a strategy that doesn't respond with an initial move on its result arena as modeling divergence. As a consequence, this rule means if either $\sigma$ or $\tau$ diverges, then their pairing diverges too, which is consistent with call-by-value evaluation.
 [^pairing-pointers]: In the last clause, moves justified by $m_A$ in $\sigma$ or by $m_B$ in $\tau$ are justified by $\braket{m_A, m_B}$ in $\lpair{\sigma}{\tau}$.
 
 TODO: interactive vis for pairing
 
-Now all that's left to define is a strategy, which we'll call **eval**, that has the behavior of matching argument moves given a function and argument strategies:
+Now all that's left to define is a strategy, which we'll call **eval**, that has the behavior of matching argument moves given function and argument strategies:
 
 Given arenas $A$ and $B$, writing $(A^l \Rightarrow B^l) \otimes A^r \to B^r$ to distinguish the two occurrences of $A$ and of $B$, we define $\mathrm{ev}_{A, B} : (A \Rightarrow B) \otimes A \to B$ inductively as the smallest set of legal sequences such that:
 
@@ -560,9 +560,9 @@ Given arenas $A$ and $B$, writing $(A^l \Rightarrow B^l) \otimes A^r \to B^r$ to
 - If $s\:m_B \in \mathrm{ev}_{A, B}$ has odd length, where $m_B$ is an initial move of $\overline{B^l}$ (justified by $m_A$ in $\overline{A^l}$), then $s\:m_B\:m'_B \in \mathrm{ev}_{A, B}$, where $m'_B = m_B$ is the corresponding initial Proponent move in $B^r$ with no justifier (when the function returns $m_B$, Proponent forwards it as the result of the application);
 - If $s\:m \in \mathrm{ev}_{A, B}$ has odd length for any other move $m$ (a non-initial move in $\overline{A^l}, \overline{A^r}, \overline{B^l}$, or $B^r$), then $s\:m\:m' \in \mathrm{ev}_{A, B}$, where $m' = m$ is the copy of $m$ in the opposite occurrence ($A^l \leftrightarrow A^r$ or $B^l \leftrightarrow B^r$), with its justification pointer coming from the copy of the move that justifies $m$ (where $m_0$ serves as the $A^r$-copy of $m_A$; Proponent plays copycat between the two copies of $A$ and between the two copies of $B$).
 
-Intuitively, we can interpret $ev_{A, B}$ as a strategy that has copycat behavior between the two occurrences of arena $A$ ($A^{l}$ and $A^{r}$), and between the two occurrences of arena $B$ ($B^{l}$ and $B^{r}$).
+Intuitively, we can interpret $\mathrm{ev}_{A, B}$ as a strategy that has copycat behavior between the two occurrences of arena $A$ ($A^{l}$ and $A^{r}$), and between the two occurrences of arena $B$ ($B^{l}$ and $B^{r}$).
 
-For instance, we can visualize $ev_{Nat, Nat}$ like this:
+For instance, we can visualize $\mathrm{ev}_{Nat, Nat}$ like this:
 
 <div data-strategy="ev(nat, nat)"></div>
 
@@ -660,7 +660,7 @@ TODO: include this or not?
 
 ===
 
-TODO: examples in vis for each interpreation rule
+TODO: examples in vis for each interpretation rule
 
 ## References
 
