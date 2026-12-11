@@ -163,6 +163,19 @@ function getArenas(typedTerm: TypedTerm): StrategyArenas {
     return { from: arenaFromType(typedTerm.contextType), to: arenaFromType(typedTerm.type) };
 }
 
+function evalArenas(argumentType: Type, resultType: Type): StrategyArenas {
+    const argArena = arenaFromType(argumentType);
+    const resArena = arenaFromType(resultType);
+    return {
+        from: {
+            kind: "ProductArena",
+            left: { kind: "FunctionArena", parameter: argArena, result: resArena },
+            right: argArena,
+        },
+        to: resArena,
+    };
+}
+
 // === Strategy strings ===
 
 function contextToStringParts(context: Context): TypeString {
@@ -226,6 +239,14 @@ function typedTermToRecursiveStrategyString(typedTerm: TypedTerm): string {
 
 export function arenaStrings(typedTerm: TypedTerm): [ArenaString, ArenaString] {
     const arenas = getArenas(typedTerm);
+    return [
+        arenaToStringAndTree(arenas.from, ["param"]).arenaString,
+        arenaToStringAndTree(arenas.to, ["result"]).arenaString,
+    ];
+}
+
+export function evalArenaStrings(argumentType: Type, resultType: Type): [ArenaString, ArenaString] {
+    const arenas = evalArenas(argumentType, resultType);
     return [
         arenaToStringAndTree(arenas.from, ["param"]).arenaString,
         arenaToStringAndTree(arenas.to, ["result"]).arenaString,
@@ -2188,6 +2209,11 @@ export function strategyTreesFromTerm(typedTerm: TypedTerm): StrategySequenceTre
     return strategyTreesFromSequences(sequencesFromTerm(typedTerm), from, to);
 }
 
+export function strategyTreesFromEval(argumentType: Type, resultType: Type): StrategySequenceTrees[] {
+    const { from, to } = evalArenas(argumentType, resultType);
+    return strategyTreesFromSequences(evalSequencesFromTypes(argumentType, resultType), from, to);
+}
+
 // === Strategy Vis ===
 
 type StrategyLayoutNode = StrategyTree & { spacer?: true };
@@ -2800,6 +2826,13 @@ export function visStrategy(typedTerm: TypedTerm, paths?: ArenaPathIndex) {
     const resolvedPaths = paths ?? indexArenaStringPaths([...from, ...to]);
     const sequenceTrees = strategyTreesFromTerm(typedTerm);
     return visStrategyTrees(sequenceTrees, resolvedPaths, "Strategy sequences");
+}
+
+export function visEvalStrategy(argumentType: Type, resultType: Type, paths?: ArenaPathIndex) {
+    const [from, to] = evalArenaStrings(argumentType, resultType);
+    const resolvedPaths = paths ?? indexArenaStringPaths([...from, ...to]);
+    const sequenceTrees = strategyTreesFromEval(argumentType, resultType);
+    return visStrategyTrees(sequenceTrees, resolvedPaths, "Eval strategy sequences");
 }
 
 export function visStrategyTrees(

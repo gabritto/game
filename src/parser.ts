@@ -30,6 +30,16 @@ export type TypingJudgment = {
 	term: TermNode;
 };
 
+export type EvalStrategyNode = {
+	kind: "EvalStrategy";
+	argumentType: TypeNode & { sourceStart?: number };
+	resultType: TypeNode & { sourceStart?: number };
+};
+
+export type StrategyInput =
+	| { kind: "TypingJudgment"; judgment: TypingJudgment }
+	| EvalStrategyNode;
+
 export type ContextNode = {
 	bindings: [string, TypeNode & { sourceStart?: number }][]
 };
@@ -118,6 +128,15 @@ const semantics = languageGrammar
 			};
 		},
 	})
+	.addOperation<EvalStrategyNode>("toEvalStrategy", {
+		EvalStrategy(_ev, _open, argumentType, _comma, resultType, _close) {
+			return {
+				kind: "EvalStrategy",
+				argumentType: { ...argumentType.toType(), sourceStart: argumentType.source.startIdx },
+				resultType: { ...resultType.toType(), sourceStart: resultType.source.startIdx },
+			};
+		},
+	})
 	.addOperation<ContextNode>("toContext", {
 		TypingContext(bindings) {
 			return {
@@ -151,4 +170,19 @@ export function parseTypingJudgment(source: string): TypingJudgment {
 		throw new SyntaxError(match.message);
 	}
 	return semantics(match).toTypingJudgment();
+}
+
+export function parseEvalStrategy(source: string): EvalStrategyNode {
+	const match = languageGrammar.match(source, "EvalStrategy");
+	if (match.failed()) {
+		throw new SyntaxError(match.message);
+	}
+	return semantics(match).toEvalStrategy();
+}
+
+export function parseStrategyInput(source: string): StrategyInput {
+	if (/^\s*ev\s*\(/.test(source)) {
+		return parseEvalStrategy(source);
+	}
+	return { kind: "TypingJudgment", judgment: parseTypingJudgment(source) };
 }

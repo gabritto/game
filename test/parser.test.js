@@ -18,9 +18,9 @@ registerHooks({
   },
 });
 
-const { parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
+const { parseEvalStrategy, parseStrategyInput, parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
 const { arenaFromType, arenaRegionPath, arenaToStringAndTree, arenaToTree, buildDisplayVarMap, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, getLabelTokens, indexArenaStringPaths, labelToString, layoutArena, typeToStringParts, unitLabel, visConfig } = await import("../dist/arena.js");
-const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalSequencesFromTypes, initLegalityState, layoutStrategySequenceTrees, layoutStrategyTrees, maximalSequences, plusStrategy, sequenceToStrategyTrees, sequencesFromTerm, strategyFromTerm, strategyTreesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
+const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalArenaStrings, evalSequencesFromTypes, initLegalityState, layoutStrategySequenceTrees, layoutStrategyTrees, maximalSequences, plusStrategy, sequenceToStrategyTrees, sequencesFromTerm, strategyFromTerm, strategyTreesFromEval, strategyTreesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
 function arenaDisplay(source) {
   const { arenaString, arenaTree } = arenaToStringAndTree(arenaFromType(parseType(source)));
@@ -1309,4 +1309,44 @@ test("remaps displayed variable indices from 0 without mutating internal NatVarL
   assert.equal(fmt(labels[1]), "<n_0, n_1>");
   assert.equal(fmt(labels[2]), "n_0 + n_1");
   assert.equal(fmt(labels[3]), "n_2");
+});
+
+test("parses ev(type_a, type_b) as a special strategy input and builds eval strategy trees", () => {
+  const parsed = parseStrategyInput("ev(nat, nat)");
+  assert.equal(parsed.kind, "EvalStrategy");
+  assert.equal(parsed.argumentType.kind, "NatType");
+  assert.equal(parsed.resultType.kind, "NatType");
+
+  const hoParsed = parseEvalStrategy("ev(nat -> unit, nat x unit)");
+  assert.equal(hoParsed.argumentType.kind, "FunctionType");
+  assert.equal(hoParsed.resultType.kind, "ProductType");
+
+  // Regular judgments (including a variable named `ev`) still parse as TypingJudgment
+  const varJudgment = parseStrategyInput("ev: nat |- ev");
+  assert.equal(varJudgment.kind, "TypingJudgment");
+  assert.equal(varJudgment.judgment.term.kind, "Variable");
+
+  // Malformed ev(...) throws SyntaxError
+  assert.throws(() => parseStrategyInput("ev(nat)"), SyntaxError);
+  assert.throws(() => parseStrategyInput("ev(nat, )"), SyntaxError);
+
+  // Arena strings and strategy layout for ev(nat, nat)
+  const [from, to] = evalArenaStrings(parsed.argumentType, parsed.resultType);
+  assert.equal(from.map(p => p.string).join(""), "((Nat\u21D2Nat)\u2297Nat)");
+  assert.equal(to.map(p => p.string).join(""), "Nat");
+
+  const paths = indexArenaStringPaths([...from, ...to]);
+  const trees = strategyTreesFromEval(parsed.argumentType, parsed.resultType);
+  assert.equal(trees.length, 1);
+  assert.equal(trees[0].sequence.length, 4);
+  const layout = layoutStrategyTrees(trees, paths);
+  assert.equal(layout.panels.length, 1);
+  assert.equal(layout.panels[0].headerTokens.map(t => t.text).join(""), "((Nat\u21D2Nat)\u2297Nat)\u2192Nat");
+
+  // Higher-order eval: ev(nat -> nat, nat) produces both calling and non-calling branches
+  const hoEval = parseStrategyInput("ev(nat -> nat, nat)");
+  assert.equal(hoEval.kind, "EvalStrategy");
+  const hoTrees = strategyTreesFromEval(hoEval.argumentType, hoEval.resultType);
+  assert.equal(hoTrees.length, 2);
+  assert.deepEqual(hoTrees.map(t => t.sequence.length).sort((a, b) => a - b), [4, 8]);
 });

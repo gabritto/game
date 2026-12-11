@@ -36,15 +36,21 @@ $$
 \end{gathered}
 $$
 
-**Big-step operational semantics** ($t \Downarrow v$)
+**Small-step operational semantics** ($t \longrightarrow t'$)
 
 $$
 \begin{gathered}
-\dfrac{}{v \Downarrow v}\;\text{\small (E-Val)}
+\dfrac{t_1 \longrightarrow t_1'}{t_1\; t_2 \longrightarrow t_1'\; t_2}\;\text{\small (E-App1)}
 \qquad
-\dfrac{t_1 \Downarrow n_1 \qquad t_2 \Downarrow n_2 \qquad n = n_1 + n_2}{t_1 + t_2 \Downarrow n}\;\text{\small (E-Add)}
+\dfrac{t_2 \longrightarrow t_2'}{v_1\; t_2 \longrightarrow v_1\; t_2'}\;\text{\small (E-App2)}
 \\[1.5em]
-\dfrac{t_1 \Downarrow \lambda x : T.\, t \qquad t_2 \Downarrow v_2 \qquad t[x \mapsto v_2] \Downarrow v}{t_1\; t_2 \Downarrow v}\;\text{\small (E-App)}
+\dfrac{t_1 \longrightarrow t_1'}{t_1 + t_2 \longrightarrow t_1' + t_2}\;\text{\small (E-Add1)}
+\qquad
+\dfrac{t_2 \longrightarrow t_2'}{v_1 + t_2 \longrightarrow v_1 + t_2'}\;\text{\small (E-Add2)}
+\\[1.5em]
+\dfrac{}{(\lambda x : T.\, t)\; v_2 \longrightarrow t[x \mapsto v_2]}\;\text{\small (E-AppAbs)}
+\qquad
+\dfrac{n = n_1 + n_2}{n_1 + n_2 \longrightarrow n}\;\text{\small (E-Add)}
 \end{gathered}
 $$
 
@@ -362,8 +368,8 @@ The constants in our language are interpreted as strategies with a single justif
 
 $$
 \begin{array}{rcll}
-\sem{\Gamma \vdash n : \text{nat}} &=& \{\varepsilon\} \cup \{\, m,\; m\:n \mid \cdot \vdash_{\sem{\Gamma}} m \,\} & : \sem{\Gamma} \to Nat \\[0.4em]
-\sem{\Gamma \vdash () : \text{unit}} &=& \{\varepsilon\} \cup \{\, m,\; m\:* \mid \cdot \vdash_{\sem{\Gamma}} m \,\} & : \sem{\Gamma} \to \mathbbm{1}
+\sem{\Gamma \vdash n : \text{nat}} &=& \{\, \varepsilon,\; m,\; m\:n \mid \cdot \vdash_{\sem{\Gamma}} m \,\} & : \sem{\Gamma} \to Nat \\[0.4em]
+\sem{\Gamma \vdash () : \text{unit}} &=& \{\, \varepsilon,\; m,\; m\:* \mid \cdot \vdash_{\sem{\Gamma}} m \,\} & : \sem{\Gamma} \to \mathbbm{1}
 \end{array}
 $$
 
@@ -441,7 +447,7 @@ where $\sem{\Gamma, x : T_1 \vdash t : T_2} : \sem{\Gamma} \otimes \sem{T_1} \to
 
 ### Application
 
-Like we did for abstraction, when interpreting application, we'll follow the structure of the corresponding typing rule:
+Like we did for abstraction, when interpreting function application, we'll follow the structure of the corresponding typing rule:
 
 $$
 \begin{gathered}
@@ -457,7 +463,7 @@ $$
 
 To understand the idea behind how application behaves, let's first look at an example.
 Say we want to interpret $\cdot \vdash (\lambda x: nat.\, x)\, 0: nat$.
-Let's look at the shape of the justified sequences from $\sem{\cdot \vdash (\lambda x: nat.\, x)}$ and $\sem{\cdot \vdash 0}$:
+Let's look at the shape of the legal sequences from $\sem{\cdot \vdash (\lambda x: nat.\, x)}$ and $\sem{\cdot \vdash 0}$:
 
 $$
 \begin{array}{cccc}
@@ -468,10 +474,99 @@ O & & P & \\
 \end{array}
 $$
 
-TODO: HERE: continue with idea behind eval; then explain pairing as "putting those two strategies together, following left-to-right eager evaluation"
+One way we could get a legal sequence for $\sem{\cdot \vdash (\lambda x: nat.\, x)\, 0: nat}$ is if we *match* the movements that represent the argument in both of the sequences above, and then *hide* them:
 
-- pairing
-- eval
+$$
+\begin{array}{cccc}
+\move{0}{*} & \move{1}{*} & \jmove{2}{1}{0} & \jmove{3}{2}{0} \\
+O & P & O & P \\[0.25em]
+& & \updownarrow\mathrlap{\;\text{\small match}} & \\[0.25em]
+* & & 0 & \\
+O & & P & \\
+\end{array}
+\quad \longrightarrow \quad
+\begin{array}{cccc}
+\move{4}{*} & \move{5}{\cancel{*}} & \jmove{6}{5}{\cancel{0}} & \jmove{7}{6}{0} \\
+O & \cancel{P} & \cancel{O} & P \\
+\end{array}
+\quad \longrightarrow \quad
+\begin{array}{cc}
+\move{8}{*} & \move{9}{0} \\
+O & P \\
+\end{array}
+$$
+
+Note that we also need to cross out the initial, special $*$ move of the function.
+
+This matching and hiding behavior is how we'll define the strategy **composition** operator $;$:
+
+Given a legal sequence $s : A \to B$, define $s \upharpoonright B$ as the subsequence of moves from $B$ in $s$ preserving justification pointers, and similarly $s \upharpoonright A$ for the subsequence of moves from $A$.
+
+Two legal sequences $s : A \to B$ and $t : B \to C$ are **composable**, written $s \asymp t$, when $s \upharpoonright B = t \upharpoonright B$.
+For composable sequences $s \asymp t$, define their composition $s ; t : A \to C$ inductively on their underlying sequences (writing $m^A, m^B, m^C$ to indicate which arena a move belongs to)[^zipper-lemma]:
+
+$$
+\begin{array}{rcll}
+\varepsilon ; \varepsilon &=& \varepsilon & \\[0.3em]
+s'\,m^B ; t'\,m^B &=& s' ; t' & \quad \text{(matching moves in } B \text{ are hidden)} \\[0.3em]
+s'\,m^A ; t' &=& (s' ; t')\,m^A & \quad \text{(moves in } A \text{ are kept)} \\[0.3em]
+s' ; t'\,m^C &=& (s' ; t')\,m^C & \quad \text{(moves in } C \text{ are kept)}
+\end{array}
+$$
+
+[^zipper-lemma]: The definition below is valid because we can only ever be in one of the specified states. For more details, see the zipper lemma in Honda & Yoshida [@HONDA1999].
+
+with justification pointers preserved within $A$ and within $C$, that is, $(s ; t) \upharpoonright A = s \upharpoonright A$ and $(s ; t) \upharpoonright C = t \upharpoonright C$.
+
+Given two strategies $\sigma : A \to B$ and $\tau : B \to C$, we define their composition $\sigma ; \tau : A \to C$ as:
+
+$$
+\sigma ; \tau = \{\, s ; t \mid s \in \sigma,\; t \in \tau,\; s \asymp t \,\} : A \to C
+$$
+
+TODO: interactive view of composition
+
+Our definition of composition captures precisely the idea of matching intermediary movements of two sequences or strategies, and hiding those moves.
+But now we need to define two other parts.
+First, we need to define an operator that combines the function strategy and the argument strategy in one single strategy that contains the behavior of both.
+Then, this resulting strategy will be composed with a strategy we'll define that has the behavior of, through composition, matching the argument moves in sequences of both the function and the argument strategies, like we saw in the example above.
+
+For combining our function and argument strategies, we define a **pairing** strategy operator, $\lpair{\cdot}{\cdot}$[^pairing].
+The idea behind this operator is to model the behavior of first evaluating the left strategy, then evaluating the right strategy, and then behaving like both of those strategies.
+
+[^pairing]: More specifically, we use the *left* pairing here to match the left-to-right evaluation strategy of our language. There is a similar *right* pairing operator we could use to model right-to-left evaluation.
+
+Given strategies $\sigma : C \to A$ and $\tau : C \to B$, we define $\lpair{\sigma}{\tau} : C \to A \otimes B$ inductively as the smallest set of legal sequences such that:
+
+- $\varepsilon \in \lpair{\sigma}{\tau}$ (the empty sequence is in $\lpair{\sigma}{\tau}$);
+- If $s \in \lpair{\sigma}{\tau}$ has even length and $s\:m$ is a legal sequence from $C$ to $A \otimes B$, then $s\:m \in \lpair{\sigma}{\tau}$ (Opponent can play any legal move);
+- If $m_C\:s_1 \in \sigma$ consists only of moves in $\overline{C}$, then $m_C\:s_1 \in \lpair{\sigma}{\tau}$ (first, Proponent behaves as $\sigma$ until $\sigma$ is ready to answer in $A$);
+- If $m_C\:s_1\:m_A \in \sigma$ (where $s_1$ consists only of moves in $\overline{C}$ and $m_A$ is an initial move in $A$) and $m_C\:s_2 \in \tau$ consists only of moves in $\overline{C}$, then $m_C\:s_1\:s_2 \in \lpair{\sigma}{\tau}$, with moves in $s_2$ justified by $m_C$ still pointing to $m_C$ (once $\sigma$ is ready to answer $m_A$, Proponent holds $m_A$ and switches to behaving as $\tau$ from the same initial context move $m_C$);
+- If $m_C\:s_1\:m_A \in \sigma$ and $m_C\:s_2\:m_B \in \tau$ (where $s_1, s_2$ consist only of moves in $\overline{C}$ and $m_A, m_B$ are initial moves in $A$ and $B$), then $m_C\:s_1\:s_2\:\braket{m_A, m_B} \in \lpair{\sigma}{\tau}$, where $\braket{m_A, m_B}$ is the initial Proponent move in $A \otimes B$ with no justifier (once both $\sigma$ and $\tau$ are ready to answer, Proponent plays their combined initial move $\braket{m_A, m_B}$)[^pairing-totality];
+- If $s = m_C\:s_1\:s_2\:\braket{m_A, m_B}\:s' \in \lpair{\sigma}{\tau}$ has odd length, let $s_\sigma$ (resp. $s_\tau$) be the subsequence of moves in $s'$ belonging to $\sigma$'s interaction in $A$ and $\overline{C}$ (resp. $\tau$'s interaction in $B$ and $\overline{C}$). If the last move of $s'$ belongs to $\sigma$'s interaction and $m_C\:s_1\:m_A\:s_\sigma\:m \in \sigma$, then $s\:m \in \lpair{\sigma}{\tau}$; symmetrically, if it belongs to $\tau$'s interaction and $m_C\:s_2\:m_B\:s_\tau\:m \in \tau$, then $s\:m \in \lpair{\sigma}{\tau}$ (after $\braket{m_A, m_B}$, Proponent answers moves according to $\sigma$ or $\tau$)[^pairing-pointers].
+
+[^pairing-totality]: Even though our language doesn't have divergence, we can think of a strategy that doesn't respond with an initial move on its result arena as modeling divergence. As a consequence, this rule means if either $\sigma$ or $\tau$ diverge, then their pairing diverges too, which is consistent with call-by-value evaluation.
+[^pairing-pointers]: In the last clause, moves justified by $m_A$ in $\sigma$ or by $m_B$ in $\tau$ are justified by $\braket{m_A, m_B}$ in $\lpair{\sigma}{\tau}$.
+
+TODO: interactive vis for pairing
+
+Now all that's left to define is a strategy, which we'll call **eval**, that has the behavior of matching argument moves given a function and argument strategies:
+
+Given arenas $A$ and $B$, writing $(A^l \Rightarrow B^l) \otimes A^r \to B^r$ to distinguish the two occurrences of $A$ and of $B$, we define $\mathrm{ev}_{A, B} : (A \Rightarrow B) \otimes A \to B$ inductively as the smallest set of legal sequences such that:
+
+- $\varepsilon \in \mathrm{ev}_{A, B}$ (the empty sequence is in $\mathrm{ev}_{A, B}$);
+- If $s \in \mathrm{ev}_{A, B}$ has even length and $s\:m$ is a legal sequence from $(A \Rightarrow B) \otimes A$ to $B$, then $s\:m \in \mathrm{ev}_{A, B}$ (Opponent can play any legal move);
+- If $m_0 = \braket{*, m_A} \in \mathrm{ev}_{A, B}$ (an initial Opponent move in $\overline{(A^l \Rightarrow B^l) \otimes A^r}$), then $m_0\:m_A \in \mathrm{ev}_{A, B}$, where the second $m_A$ is the corresponding $PQ$-move in $\overline{A^l}$ justified by $m_0$ (Proponent invokes the function with argument $m_A$);
+- If $s\:m_B \in \mathrm{ev}_{A, B}$ has odd length, where $m_B$ is an initial move of $\overline{B^l}$ (justified by $m_A$ in $\overline{A^l}$), then $s\:m_B\:m'_B \in \mathrm{ev}_{A, B}$, where $m'_B = m_B$ is the corresponding initial Proponent move in $B^r$ with no justifier (when the function returns $m_B$, Proponent forwards it as the result of the application);
+- If $s\:m \in \mathrm{ev}_{A, B}$ has odd length for any other move $m$ (a non-initial move in $\overline{A^l}, \overline{A^r}, \overline{B^l}$, or $B^r$), then $s\:m\:m' \in \mathrm{ev}_{A, B}$, where $m' = m$ is the copy of $m$ in the opposite occurrence ($A^l \leftrightarrow A^r$ or $B^l \leftrightarrow B^r$), with its justification pointer coming from the copy of the move that justifies $m$ (where $m_0$ serves as the $A^r$-copy of $m_A$; Proponent plays copycat between the two copies of $A$ and between the two copies of $B$).
+
+Intuitively, we can interpret $ev_{A, B}$ as a strategy that has copycat behavior between the two occurrences of arena $A$ ($A^{l}$ and $A^{r}$), and between the two occurrences of arena $B$ ($B^{l}$ and $B^{r}$).
+
+For instance, we can visualize $ev_{Nat, Nat}$ like this:
+
+<div data-strategy="ev(nat, nat)"></div>
+
+We can now define our interpretation of function application:
 
 $$
 \sem{\Gamma \vdash t_1\; t_2 : T_2} = \lpair{\sem{\Gamma \vdash t_1 : T_1 \to T_2}}{\sem{\Gamma \vdash t_2 : T_1}} ; \mathrm{ev} : \sem{\Gamma} \to \sem{T_2}
@@ -481,24 +576,91 @@ where $\sem{\Gamma \vdash t_1 : T_1 \to T_2} : \sem{\Gamma} \to (\sem{T_1} \Righ
 
 ### Addition
 
+To define addition, we first look at the corresponding typing rule:
+
 $$
-\sem{\Gamma \vdash t_1 + t_2 : \text{nat}} = \lpair{\sigma_1}{\sigma_2} ; \mathrm{plus} : \sem{\Gamma} \to Nat
+\begin{gathered}
+\dfrac{\Gamma \vdash t_1 : \text{nat} \qquad \Gamma \vdash t_2 : \text{nat}}{\Gamma \vdash t_1 + t_2 : \text{nat}}\;\text{\small (T-Add)}
+\end{gathered}
 $$
 
-where $\sigma_1 = \sem{\Gamma \vdash t_1 : \text{nat}} : \sem{\Gamma} \to Nat$ and $\sigma_2 = \sem{\Gamma \vdash t_2 : \text{nat}} : \sem{\Gamma} \to Nat$.
+We'll interpret addition with this structure:
 
+$$
+\sem{\Gamma \vdash t_1 + t_2 : \text{nat}} =\: ??(\sem{\Gamma \vdash t_1 : \text{nat}}, \sem{\Gamma \vdash t_2 : \text{nat}}) : \sem{\Gamma} \to Nat
+$$
+
+We already have all the components we need to define this.
+The idea is that the two strategies corresponding to each natural number are strategies from the context arena to the $Nat$ arena, and so, their legal sequences each end with some number move as the initial move in the result arena.
+If we pair those two strategies, then we end up with a strategy that ends with the two number moves combined, and now we can compose it with an *addition* strategy $\mathrm{plus}$ which receives the combined numbers and returns their sum:
+
+$$
+\mathrm{plus} = \{\, \varepsilon,\; \braket{n_1, n_2},\; \braket{n_1, n_2}\:(n_1 + n_2) \mid n_1, n_2 \in \mathbb{N} \,\} : Nat \otimes Nat \to Nat
+$$
+
+Now we can define our interpretation of addition[^plus-equiv]:
+
+[^plus-equiv]: We could equivalently define $\mathrm{plus}: Nat \Rightarrow (Nat \Rightarrow Nat)$ as a strategy that behaves like the function $\lambda x : nat.\,(\lambda y : nat.\, x + y)$, and interpret a term $t_1 + t_2$ as the function application $((\lambda x : nat.\,(\lambda y : nat.\, x + y))\: t_1)\: t_2$.
+
+$$
+\sem{\Gamma \vdash t_1 + t_2 : \text{nat}} = \lpair{\sem{\Gamma \vdash t_1 : \text{nat}}}{\sem{\Gamma \vdash t_2 : \text{nat}}} ; \mathrm{plus} : \sem{\Gamma} \to Nat
+$$
+
+where $\sem{\Gamma \vdash t_1 : \text{nat}} : \sem{\Gamma} \to Nat$ and $\sem{\Gamma \vdash t_2 : \text{nat}} : \sem{\Gamma} \to Nat$.
+
+TODO: example?
+
+### Full interpretation
+
+Putting together all of the definitions, here's the complete interpretation of our language:
+
+**Type interpretation** ($\sem{T}$)
+
+$$
+\begin{array}{rcl}
+\sem{\text{nat}} &=& Nat \\
+\sem{\text{unit}} &=& \mathbbm{1} \\
+\sem{T_1 \to T_2} &=& \sem{T_1} \Rightarrow \sem{T_2} \\
+\sem{T_1 \times T_2} &=& \sem{T_1} \otimes \sem{T_2}
+\end{array}
+$$
+
+**Context interpretation** ($\sem{\Gamma}$)
+
+$$
+\begin{array}{rcll}
+\sem{\cdot} &=& \mathbbm{1} & \\
+\sem{x : T} &=& \sem{T} & \\
+\sem{\Gamma, x : T} &=& \sem{\Gamma} \otimes \sem{T} & \quad (\Gamma \neq \cdot)
+\end{array}
+$$
+
+**Program interpretation** ($\sem{\Gamma \vdash t : T} : \sem{\Gamma} \to \sem{T}$)
+
+$$
+\begin{array}{rcl}
+\sem{\Gamma \vdash n : \text{nat}} &=& \{\, \varepsilon,\; m,\; m\:n \mid \cdot \vdash_{\sem{\Gamma}} m \,\} \\[0.5em]
+\sem{\Gamma \vdash () : \text{unit}} &=& \{\, \varepsilon,\; m,\; m\:* \mid \cdot \vdash_{\sem{\Gamma}} m \,\} \\[0.5em]
+\sem{\Gamma \vdash x : T} &=& \pi_x \quad (x : T \in \Gamma) \\[0.5em]
+\sem{\Gamma \vdash \lambda x : T_1.\, t : T_1 \to T_2} &=& p\lambda(\sem{\Gamma, x : T_1 \vdash t : T_2}) \\[0.5em]
+\sem{\Gamma \vdash t_1\; t_2 : T_2} &=& \lpair{\sem{\Gamma \vdash t_1 : T_1 \to T_2}}{\sem{\Gamma \vdash t_2 : T_1}} ; \mathrm{ev} \\[0.5em]
+\sem{\Gamma \vdash t_1 + t_2 : \text{nat}} &=& \lpair{\sem{\Gamma \vdash t_1 : \text{nat}}}{\sem{\Gamma \vdash t_2 : \text{nat}}} ; \mathrm{plus}
+\end{array}
+$$
+
+## Playground
+
+You can explore our game semantics interpretation and try out any type or program from our language in the standalone visualizers:
+
+- [Arena visualizer](/arena.html): build and inspect the arena graph for any type expression.
+- [Strategy visualizer](/strategy.html): visualize the strategy for any well-typed program (or evaluation strategy `ev(type_a, type_b)`).
+
+TODO: include this or not?
+<!-- - [Strategy explorer](/strategy-explore.html): inspect a program's strategy side-by-side with the strategies of its subterms. -->
 
 ===
 
-TODO: a putting it all together recap of the formal definitions? maybe side-by-side rules?
-
-TODO: link to a playground with the standalone vises.
-
-## Acknowledgements
-- ron & tamara
-- honda & al for definitions, and generic figure on => and \otimes
-- abramsky & mccusker for grid layout of arenas as columns, sequencing via rows
-- murowski paper for using dialogue
+TODO: examples in vis for each interpreation rule
 
 ## References
 

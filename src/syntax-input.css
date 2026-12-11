@@ -64,6 +64,11 @@
     overflow-wrap: anywhere;
 }
 
+.syntax-output sub {
+    font-size: 70%;
+    line-height: 0;
+}
+
 .embedded-strategy > .vis-output {
     display: flex;
     flex-direction: column;

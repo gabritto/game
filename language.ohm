@@ -27,6 +27,8 @@ Language {
 
 	TypingJudgment = TypingContext "|-" Term
 
+	EvalStrategy = "ev" "(" Type "," Type ")"
+
 	TypingContext = ListOf<TypeBinding, ",">
 
 	TypeBinding = identifier ":" Type

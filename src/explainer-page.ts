@@ -111,6 +111,21 @@ function renderJustificationPointers(root: HTMLElement): void {
             const moves: MoveAnchor[] = rawMoves.map((m, order) => ({ ...m, order }));
             const moveById = new Map(moves.map(m => [m.id, m]));
 
+            // Group moves that share a horizontal sequence row so multi-row or side-by-side
+            // arrays each get their own baseline Y and non-interfering arch levels.
+            const rowTolerance = 18;
+            const rows: { refTop: number; moves: MoveAnchor[] }[] = [];
+            const rowIndexByMoveId = new Map<string, number>();
+            for (const move of moves) {
+                let rowIdx = rows.findIndex(row => Math.abs(move.top - row.refTop) <= rowTolerance);
+                if (rowIdx === -1) {
+                    rowIdx = rows.length;
+                    rows.push({ refTop: move.top, moves: [] });
+                }
+                rows[rowIdx].moves.push(move);
+                rowIndexByMoveId.set(move.id, rowIdx);
+            }
+
             const pointers: JustificationPointer[] = [];
             for (const to of moves) {
                 const justifierId = to.el.dataset.justifier;
@@ -136,10 +151,14 @@ function renderJustificationPointers(root: HTMLElement): void {
             const sortedPointers = [...pointers].sort((a, b) => a.span - b.span || a.minOrder - b.minOrder);
             for (let i = 0; i < sortedPointers.length; i++) {
                 const p = sortedPointers[i];
+                const pRow = rowIndexByMoveId.get(p.from.id);
                 let level = 0;
                 for (let j = 0; j < i; j++) {
                     const q = sortedPointers[j];
-                    if (Math.max(p.minOrder, q.minOrder) < Math.min(p.maxOrder, q.maxOrder)) {
+                    if (
+                        rowIndexByMoveId.get(q.from.id) === pRow &&
+                        Math.max(p.minOrder, q.minOrder) < Math.min(p.maxOrder, q.maxOrder)
+                    ) {
                         level = Math.max(level, q.level + 1);
                     }
                 }
@@ -187,14 +206,20 @@ function renderJustificationPointers(root: HTMLElement): void {
                 const dx = Math.abs(startX - endX);
                 return 16 + p.level * 12 + Math.min(5, dx * 0.04);
             });
-            const maxArchHeight = Math.max(...archHeights);
 
             // Reserve vertical space above the moves relative to `.katex` so paddingTop updates never loop.
             // KaTeX's `.enclosing` span already includes a few pixels of ascent headroom above glyphs.
             const moveTopGap = 0;
             const katexRect = katexEl.getBoundingClientRect();
-            const minMoveTop = Math.min(...moves.map(m => m.top));
-            const topPaddingNeeded = Math.max(0, Math.ceil(maxArchHeight + moveTopGap + 4 - (minMoveTop - katexRect.top)));
+            const rowMinTops = rows.map(row => Math.min(...row.moves.map(m => m.top)));
+            const topPaddingNeeded = Math.max(
+                0,
+                ...pointers.map((p, i) => {
+                    const rowIdx = rowIndexByMoveId.get(p.from.id);
+                    const rowMinTop = rowIdx === undefined ? Math.min(p.from.top, p.to.top) : rowMinTops[rowIdx];
+                    return Math.ceil(archHeights[i] + moveTopGap + 4 - (rowMinTop - katexRect.top));
+                }),
+            );
             const desiredPaddingTop = `${topPaddingNeeded}px`;
             if (display.style.paddingTop !== desiredPaddingTop) {
                 display.style.paddingTop = desiredPaddingTop;
@@ -203,11 +228,17 @@ function renderJustificationPointers(root: HTMLElement): void {
             // Re-measure after padding adjustment so coordinates are exact in `display`'s box.
             const displayRect = display.getBoundingClientRect();
             const finalRects = new Map(moves.map(m => [m.id, m.el.getBoundingClientRect()]));
-            const baseY = Math.min(...[...finalRects.values()].map(r => r.top)) - displayRect.top - moveTopGap;
+            const rowBaseYs = rows.map(
+                row => Math.min(...row.moves.map(m => finalRects.get(m.id)!.top)) - displayRect.top - moveTopGap,
+            );
 
             const paths = pointers.map((p, i) => {
                 const fromRect = finalRects.get(p.from.id)!;
                 const toRect = finalRects.get(p.to.id)!;
+                const rowIdx = rowIndexByMoveId.get(p.from.id);
+                const baseY = rowIdx === undefined
+                    ? Math.min(fromRect.top, toRect.top) - displayRect.top - moveTopGap
+                    : rowBaseYs[rowIdx];
                 const startX = fromRect.left + fromRect.width / 2 - displayRect.left
                     + (slotOffset.get(`${p.from.id}->${p.to.id}:from`) ?? 0);
                 const endX = toRect.left + toRect.width / 2 - displayRect.left
