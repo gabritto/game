@@ -45,7 +45,7 @@ test("displays product arenas with the tensor product symbol", () => {
     { string: "(" },
     { string: "Nat", path: ["left"] },
     { string: "\u2297" },
-    { string: "1", path: ["right"] },
+    { string: "\u{1D7D9}", path: ["right"] },
     { string: ")" },
   ]);
 });
@@ -981,12 +981,12 @@ test("keeps distinct strategy background regions strictly separated without touc
 
 test("aligns per-sequence arena syntax header tokens directly above each arena component's nodes", () => {
   for (const [source, expectedHeader] of [
-    ["|- 5", "1\u2192Nat"],
-    [String.raw`|- \f: nat -> nat. f 2`, "1\u2192((Nat\u21D2Nat)\u21D2Nat)"],
+    ["|- 5", "\u{1D7D9}\u2192Nat"],
+    [String.raw`|- \f: nat -> nat. f 2`, "\u{1D7D9}\u2192((Nat\u21D2Nat)\u21D2Nat)"],
     ["f: nat -> nat |- f (f 0)", "(Nat\u21D2Nat)\u2192Nat"],
-    ["f: (unit -> unit) -> nat |- f", "((1\u21D21)\u21D2Nat)\u2192((1\u21D21)\u21D2Nat)"],
+    ["f: (unit -> unit) -> nat |- f", "((\u{1D7D9}\u21D2\u{1D7D9})\u21D2Nat)\u2192((\u{1D7D9}\u21D2\u{1D7D9})\u21D2Nat)"],
     ["f: nat -> nat, x: nat |- f x", "((Nat\u21D2Nat)\u2297Nat)\u2192Nat"],
-    ["x: (nat -> nat) x (unit -> unit) |- x", "((Nat\u21D2Nat)\u2297(1\u21D21))\u2192((Nat\u21D2Nat)\u2297(1\u21D21))"],
+    ["x: (nat -> nat) x (unit -> unit) |- x", "((Nat\u21D2Nat)\u2297(\u{1D7D9}\u21D2\u{1D7D9}))\u2192((Nat\u21D2Nat)\u2297(\u{1D7D9}\u21D2\u{1D7D9}))"],
   ]) {
     const typedTerm = typingJudgmentToTypedTerm(parseTypingJudgment(source));
     const [from, to] = arenaStrings(typedTerm);

@@ -666,10 +666,8 @@ $$
 You can explore our game semantics interpretation and try out any type or program from our language in the standalone visualizers:
 
 - [Arena visualizer](/arena.html): build and inspect the arena graph for any type expression.
-- [Strategy visualizer](/strategy.html): visualize the strategy for any well-typed program (or evaluation strategy `ev(type_a, type_b)`).
-
-TODO: include this or not?
-<!-- - [Strategy explorer](/strategy-explore.html): inspect a program's strategy side-by-side with the strategies of its subterms. -->
+- [Strategy visualizer](/strategy.html): visualize the strategy for any well-typed program.
+- [Strategy operators visualizer](/strategy-explore.html): visualize the application of strategy operators (currying, pairing, composition) and inspect built-in strategies ($\pi_i$, $\mathrm{ev}$, $\mathrm{plus}$).
 
 ===
 

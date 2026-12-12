@@ -209,7 +209,7 @@ function arenaToStringAndTreeWorker(
     switch (arena.kind) {
         case "UnitArena":
             return {
-                arenaString: [{ string: "1", path }],
+                arenaString: [{ string: "\u{1D7D9}", path }],
                 arenaTree: {
                     label: unitLabel,
                     path,
@@ -883,7 +883,7 @@ export function estimateHeaderTokenWidth(text: string, isHighlighted: boolean): 
     const highlightPad = isHighlighted ? visConfig.headerHighlightPaddingX * 2 : 0;
     if (text === "(" || text === ")") return Math.ceil(f * 0.44);
     if (text === "\u21D2" || text === "\u2297" || text === "\u2192") return Math.ceil(f * 1.05);
-    if (text === "1") return Math.ceil(f * 0.52) + highlightPad;
+    if (text === "\u{1D7D9}") return Math.ceil(f * 0.56) + highlightPad;
     if (text === "Nat") return Math.ceil(f * 1.7) + highlightPad;
     return Math.ceil(text.length * f * 0.62) + highlightPad;
 }
