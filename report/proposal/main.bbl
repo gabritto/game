@@ -1,0 +1,119 @@
+% $ biblatex auxiliary file $
+% $ biblatex bbl format version 3.2 $
+% Do not modify the above lines!
+%
+% This is an auxiliary file used by the 'biblatex' package.
+% This file may safely be deleted. It will be recreated by
+% biber as required.
+%
+\begingroup
+\makeatletter
+\@ifundefined{ver@biblatex.sty}
+  {\@latex@error
+     {Missing 'biblatex' package}
+     {The bibliography requires the 'biblatex' package.}
+      \aftergroup\endinput}
+  {}
+\endgroup
+
+
+\refsection{0}
+  \datalist[entry]{nty/global//global/global}
+    \entry{abramsky99}{inproceedings}{}
+      \name{author}{2}{}{%
+        {{hash=f4721a56c3b94b002e7ef8e0ef2b89fa}{%
+           family={Abramsky},
+           familyi={A\bibinitperiod},
+           given={Samson},
+           giveni={S\bibinitperiod}}}%
+        {{hash=d99259ff5c220f83f7ef4a52cbd65d65}{%
+           family={McCusker},
+           familyi={M\bibinitperiod},
+           given={Guy},
+           giveni={G\bibinitperiod}}}%
+      }
+      \name{editor}{2}{}{%
+        {{hash=bc1dff07b3c80a25bc5ff1cc47bd2e6f}{%
+           family={Berger},
+           familyi={B\bibinitperiod},
+           given={Ulrich},
+           giveni={U\bibinitperiod}}}%
+        {{hash=ef7cbdc8715256a88da924c9f0f1177a}{%
+           family={Schwichtenberg},
+           familyi={S\bibinitperiod},
+           given={Helmut},
+           giveni={H\bibinitperiod}}}%
+      }
+      \list{location}{1}{%
+        {Berlin, Heidelberg}%
+      }
+      \list{publisher}{1}{%
+        {Springer Berlin Heidelberg}%
+      }
+      \strng{namehash}{8cc3b040fc9cc353e288f6a0d3a06d7f}
+      \strng{fullhash}{8cc3b040fc9cc353e288f6a0d3a06d7f}
+      \strng{bibnamehash}{8cc3b040fc9cc353e288f6a0d3a06d7f}
+      \strng{authorbibnamehash}{8cc3b040fc9cc353e288f6a0d3a06d7f}
+      \strng{authornamehash}{8cc3b040fc9cc353e288f6a0d3a06d7f}
+      \strng{authorfullhash}{8cc3b040fc9cc353e288f6a0d3a06d7f}
+      \strng{editorbibnamehash}{163f042ff6687c4b29c74b987ce1edc9}
+      \strng{editornamehash}{163f042ff6687c4b29c74b987ce1edc9}
+      \strng{editorfullhash}{163f042ff6687c4b29c74b987ce1edc9}
+      \field{sortinit}{A}
+      \field{sortinithash}{2f401846e2029bad6b3ecc16d50031e2}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{title}
+      \field{abstract}{The aim of this chapter is to give an introduction to some recent work on the application of game semantics to the study of programming languages.}
+      \field{booktitle}{Computational Logic}
+      \field{isbn}{978-3-642-58622-4}
+      \field{title}{Game Semantics}
+      \field{year}{1999}
+      \field{pages}{1\bibrangedash 55}
+      \range{pages}{55}
+    \endentry
+    \entry{HONDA1999}{article}{}
+      \name{author}{2}{}{%
+        {{hash=ea701ac812666ce5b51a87944fec6986}{%
+           family={Honda},
+           familyi={H\bibinitperiod},
+           given={Kohei},
+           giveni={K\bibinitperiod}}}%
+        {{hash=dd15efe878ded803fb2ab56512b2179e}{%
+           family={Yoshida},
+           familyi={Y\bibinitperiod},
+           given={Nobuko},
+           giveni={N\bibinitperiod}}}%
+      }
+      \strng{namehash}{12cecd042d88c90707f168c262ae7f52}
+      \strng{fullhash}{12cecd042d88c90707f168c262ae7f52}
+      \strng{bibnamehash}{12cecd042d88c90707f168c262ae7f52}
+      \strng{authorbibnamehash}{12cecd042d88c90707f168c262ae7f52}
+      \strng{authornamehash}{12cecd042d88c90707f168c262ae7f52}
+      \strng{authorfullhash}{12cecd042d88c90707f168c262ae7f52}
+      \field{sortinit}{H}
+      \field{sortinithash}{23a3aa7c24e56cfa16945d55545109b5}
+      \field{labelnamesource}{author}
+      \field{labeltitlesource}{title}
+      \field{abstract}{We present a general semantic universe of call-by-value computation based on elements of game semantics, and validate its appropriateness as a semantic universe by the full abstraction result for call-by-value PCF, a generic typed programming language with call-by-value evaluation. The key idea is to consider the distinction between call-by-name and call-by-value as that of the structure of information flow, which determines the basic form of games. In this way the call-by-name computation and call-by-value computation arise as two independent instances of sequential functional computation with distinct algebraic structures. We elucidate the type structures of the universe following the standard categorical framework developed in the context of domain theory. Mutual relationship between the presented category of games and the corresponding call-by-name universe is also clarified.}
+      \field{issn}{0304-3975}
+      \field{journaltitle}{Theoretical Computer Science}
+      \field{number}{1}
+      \field{title}{Game-theoretic analysis of call-by-value computation}
+      \field{volume}{221}
+      \field{year}{1999}
+      \field{pages}{393\bibrangedash 456}
+      \range{pages}{64}
+      \verb{doi}
+      \verb 10.1016/S0304-3975(99)00039-0
+      \endverb
+      \verb{urlraw}
+      \verb https://www.sciencedirect.com/science/article/pii/S0304397599000390
+      \endverb
+      \verb{url}
+      \verb https://www.sciencedirect.com/science/article/pii/S0304397599000390
+      \endverb
+    \endentry
+  \enddatalist
+\endrefsection
+\endinput
+
