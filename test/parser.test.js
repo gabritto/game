@@ -18,7 +18,7 @@ registerHooks({
   },
 });
 
-const { parseEvalStrategy, parseStrategyInput, parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
+const { languageGrammar, parseTerm, parseType, parseTypingJudgment } = await import("../dist/parser.js");
 const { arenaFromType, arenaRegionPath, arenaToStringAndTree, arenaToTree, buildDisplayVarMap, getArenaColor, getArenaColorStops, getArenaBackgroundRegions, getLabelParts, getLabelTokens, indexArenaStringPaths, labelToString, layoutArena, typeToStringParts, unitLabel, visConfig } = await import("../dist/arena.js");
 const { allInterleavings, arenaStrings, arenaTreesFromTerm, evalArenaStrings, evalSequencesFromTypes, initLegalityState, layoutStrategySequenceTrees, layoutStrategyTrees, maximalSequences, plusStrategy, sequenceToStrategyTrees, sequencesFromTerm, strategyFromTerm, strategyTreesFromEval, strategyTreesFromTerm, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm } = await import("../dist/strategy.js");
 
@@ -141,6 +141,19 @@ test("keeps an unmatched function path uncolored on the correct side", () => {
     { offset: 0.5, color: getArenaColor(3) },
     { offset: 1, color: getArenaColor(3) },
   ]);
+});
+
+test("excludes blue and yellow pastel colors from arena backgrounds", () => {
+  const excluded = [
+    d3.interpolateRgb("#fff", "#cbd5e8")(0.6),
+    d3.interpolateRgb("#fff", "#fff2ae")(0.6),
+  ];
+  const palette = Array.from({ length: 6 }, (_, i) => getArenaColor(i + 1));
+  assert.equal(new Set(palette).size, 6);
+  for (const color of excluded) {
+    assert.ok(!palette.includes(color));
+  }
+  assert.equal(getArenaColor(7), palette[0]);
 });
 
 test("limits function-parameter backgrounds to their own paths", () => {
@@ -1311,32 +1324,23 @@ test("remaps displayed variable indices from 0 without mutating internal NatVarL
   assert.equal(fmt(labels[3]), "n_2");
 });
 
-test("parses ev(type_a, type_b) as a special strategy input and builds eval strategy trees", () => {
-  const parsed = parseStrategyInput("ev(nat, nat)");
-  assert.equal(parsed.kind, "EvalStrategy");
-  assert.equal(parsed.argumentType.kind, "NatType");
-  assert.equal(parsed.resultType.kind, "NatType");
-
-  const hoParsed = parseEvalStrategy("ev(nat -> unit, nat x unit)");
-  assert.equal(hoParsed.argumentType.kind, "FunctionType");
-  assert.equal(hoParsed.resultType.kind, "ProductType");
+test("removes EvalStrategy from the grammar while keeping eval strategy tree helpers", () => {
+  assert.equal(languageGrammar.rules.EvalStrategy, undefined);
+  assert.throws(() => parseTypingJudgment("ev(nat, nat)"), SyntaxError);
 
   // Regular judgments (including a variable named `ev`) still parse as TypingJudgment
-  const varJudgment = parseStrategyInput("ev: nat |- ev");
-  assert.equal(varJudgment.kind, "TypingJudgment");
-  assert.equal(varJudgment.judgment.term.kind, "Variable");
-
-  // Malformed ev(...) throws SyntaxError
-  assert.throws(() => parseStrategyInput("ev(nat)"), SyntaxError);
-  assert.throws(() => parseStrategyInput("ev(nat, )"), SyntaxError);
+  const varJudgment = parseTypingJudgment("ev: nat |- ev");
+  assert.equal(varJudgment.term.kind, "Variable");
+  assert.equal(varJudgment.term.name, "ev");
 
   // Arena strings and strategy layout for ev(nat, nat)
-  const [from, to] = evalArenaStrings(parsed.argumentType, parsed.resultType);
+  const natType = parseType("nat");
+  const [from, to] = evalArenaStrings(natType, natType);
   assert.equal(from.map(p => p.string).join(""), "((Nat\u21D2Nat)\u2297Nat)");
   assert.equal(to.map(p => p.string).join(""), "Nat");
 
   const paths = indexArenaStringPaths([...from, ...to]);
-  const trees = strategyTreesFromEval(parsed.argumentType, parsed.resultType);
+  const trees = strategyTreesFromEval(natType, natType);
   assert.equal(trees.length, 1);
   assert.equal(trees[0].sequence.length, 4);
   const layout = layoutStrategyTrees(trees, paths);
@@ -1344,9 +1348,99 @@ test("parses ev(type_a, type_b) as a special strategy input and builds eval stra
   assert.equal(layout.panels[0].headerTokens.map(t => t.text).join(""), "((Nat\u21D2Nat)\u2297Nat)\u2192Nat");
 
   // Higher-order eval: ev(nat -> nat, nat) produces both calling and non-calling branches
-  const hoEval = parseStrategyInput("ev(nat -> nat, nat)");
-  assert.equal(hoEval.kind, "EvalStrategy");
-  const hoTrees = strategyTreesFromEval(hoEval.argumentType, hoEval.resultType);
+  const hoTrees = strategyTreesFromEval(parseType("nat -> nat"), natType);
   assert.equal(hoTrees.length, 2);
   assert.deepEqual(hoTrees.map(t => t.sequence.length).sort((a, b) => a - b), [4, 8]);
+});
+
+test("accepts unicode counterparts for program and type symbols", () => {
+  // Unicode type operators
+  const unicodeType = parseType("nat × unit → nat → unit");
+  assert.deepEqual(arenaFromType(unicodeType), arenaFromType(parseType("nat x unit -> nat -> unit")));
+  assert.deepEqual(
+    typeToStringParts(unicodeType).filter(p => p.path !== undefined),
+    [
+      { string: "nat", path: ["param", "left"] },
+      { string: "unit", path: ["param", "right"] },
+      { string: "nat", path: ["result", "param"] },
+      { string: "unit", path: ["result", "result"] },
+    ],
+  );
+  assert.equal(typeToStringParts(unicodeType).map(p => p.string).join(""), "nat × unit → nat → unit");
+
+  // Unicode lambda, turnstile, empty context symbols, and mixed ASCII/Unicode
+  for (const source of [
+    "⊢ 13",
+    "· ⊢ 13",
+    "⋅ ⊢ 13",
+    ". |- 13",
+    "· ⊢ λx: nat. x + 1",
+    "· ⊢ λx: nat. λy: nat. x + y",
+    "f: nat → nat, x: nat ⊢ f x",
+    "x: (nat × unit) ⊢ (λy: nat × unit. y) x",
+    "· ⊢ (λx: nat. (x + 1)) : (nat -> nat)",
+  ]) {
+    const typed = typingJudgmentToTypedTerm(parseTypingJudgment(source));
+    assert.ok(typed.type, source);
+  }
+
+  // Unicode lambda produces the same AST as ASCII backslash lambda
+  const asciiTerm = parseTerm(String.raw`\f: nat -> nat. \x: nat. f x`);
+  const unicodeTerm = parseTerm("λf: nat → nat. λx: nat. f x");
+  assert.equal(unicodeTerm.kind, "Lambda");
+  assert.equal(unicodeTerm.parameter, asciiTerm.parameter);
+  assert.deepEqual(arenaFromType(unicodeTerm.parameterType), arenaFromType(asciiTerm.parameterType));
+  assert.equal(unicodeTerm.body.kind, "Lambda");
+
+  // λ cannot be misparsed as an identifier
+  assert.throws(() => parseTypingJudgment("|- λx: nat"), SyntaxError);
+  assert.throws(() => parseTerm("λ"), SyntaxError);
+});
+
+test("accepts optional trailing type annotation and checks it against the inferred type", () => {
+  // Valid matching annotations (ASCII, Unicode, parenthesized)
+  for (const [source, expectedType] of [
+    ["|- 13 : nat", { kind: "NatType" }],
+    ["· ⊢ 13 : ((nat))", { kind: "NatType" }],
+    ["|- () : unit", { kind: "UnitType" }],
+    [String.raw`|- \x: nat. x + 1 : nat -> nat`, { kind: "FunctionType", parameter: { kind: "NatType" }, result: { kind: "NatType" } }],
+    ["· ⊢ λx: nat. x + 1 : (nat → nat)", { kind: "FunctionType", parameter: { kind: "NatType" }, result: { kind: "NatType" } }],
+    ["· ⊢ λf: nat → nat. f 0 : (nat → nat) → nat", { kind: "FunctionType", parameter: { kind: "FunctionType", parameter: { kind: "NatType" }, result: { kind: "NatType" } }, result: { kind: "NatType" } }],
+    ["x: nat × unit, y: nat ⊢ x : nat x unit", { kind: "ProductType", left: { kind: "NatType" }, right: { kind: "UnitType" } }],
+  ]) {
+    const judgment = parseTypingJudgment(source);
+    assert.ok(judgment.annotatedType, source);
+    const typed = typingJudgmentToTypedTerm(judgment);
+    assert.deepEqual(arenaFromType(typed.type), arenaFromType(expectedType), source);
+  }
+
+  // Mismatched type annotations fail type checking
+  for (const source of [
+    "|- 13 : unit",
+    "|- () : nat",
+    String.raw`|- \x: nat. x + 1 : nat`,
+    "· ⊢ λx: nat. x + 1 : nat → unit",
+    "x: nat × unit ⊢ x : nat",
+    "x: nat, y: unit ⊢ y : nat",
+  ]) {
+    const judgment = parseTypingJudgment(source);
+    assert.throws(() => typingJudgmentToTypedTerm(judgment), /Type annotation mismatch/, source);
+  }
+
+  // Dangling colon fails parsing
+  assert.throws(() => parseTypingJudgment("|- 13 :"), SyntaxError);
+
+  // Source parts highlight empty context symbol and trailing result annotation
+  const unicodeSource = "· ⊢ λx: nat. x + 1 : nat → nat";
+  const unicodeJudgment = parseTypingJudgment(unicodeSource);
+  const parts = typingJudgmentToStringParts(unicodeJudgment, unicodeSource);
+  assert.equal(parts.map(p => p.string).join(""), unicodeSource);
+  assert.deepEqual(parts.filter(p => p.path !== undefined), [
+    { string: "·", path: ["param"] },
+    { string: "nat", path: ["result", "param"] },
+    { string: "nat", path: ["result", "result"] },
+  ]);
+
+  const strategySyntax = typedTermToStrategyString(typingJudgmentToTypedTerm(unicodeJudgment));
+  assert.equal(strategySyntax.map(p => p.string).join(""), "\u{27E6} \u{00B7} \u{22A2} (λx: nat. (x + 1)) : nat → nat \u{27E7}");
 });

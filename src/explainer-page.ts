@@ -1,7 +1,7 @@
 import "katex/dist/katex.min.css";
 import explainerHtml from "./explainer.md";
 import { visArrowConstruction, visTensorConstruction } from "./explainer-figures.js";
-import { mountArenaVisualizer, mountStrategyVisualizer } from "./visualizer-widgets.js";
+import { mountArenaVisualizer, mountEvalStrategyVisualizer, mountStrategyVisualizer } from "./visualizer-widgets.js";
 
 const container = document.getElementById("explainer");
 if (!container) {
@@ -26,13 +26,17 @@ for (const host of container.querySelectorAll<HTMLElement>("[data-figure]")) {
 for (const host of container.querySelectorAll<HTMLElement>("[data-arena]")) {
     const source = host.dataset.arena;
     if (!source) continue;
-    mountArenaVisualizer(host, source, "static" in host.dataset);
+    mountArenaVisualizer(host, source);
 }
 
 for (const host of container.querySelectorAll<HTMLElement>("[data-strategy]")) {
     const source = host.dataset.strategy;
     if (!source) continue;
-    mountStrategyVisualizer(host, source, "static" in host.dataset);
+    if (/^\s*ev\s*\(/.test(source)) {
+        mountEvalStrategyVisualizer(host, source);
+    } else {
+        mountStrategyVisualizer(host, source);
+    }
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";

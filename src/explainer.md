@@ -123,7 +123,7 @@ The moves of an arena can be whatever meaningfully captures the desired interact
 For instance, the arena $Nat$, which corresponds to type $nat$, has $\mathbb{N}$ as its set of moves.
 In broad terms, the labeling function distinguishes the role of each move, and the enabling relation determines which moves can be played in reaction to a certain move, giving structure to the interactions of game semantics.
 More specifically, the labeling function first tells us which moves can be played by Opponent and which by Proponent.
-This, along with the restriction that Opponent moves can only enable Proponent moves and vice versa, means that the interactions captured by game semantics are the external ones, at the interface of term and context.
+This, along with the restriction that Opponent moves can only enable Proponent moves and vice versa, means that the interactions captured by game semantics are the externally observable ones, at the interface of term and context.
 If we for instance allowed instead that a Proponent move enable another Proponent move, we would then also possibly capture any internal interaction of the term with itself.
 The labeling function also tells us which moves are Questions and which are Answers.
 We'll see in more detail in a later example that Question moves correspond to function calling, and answers roughly correspond to returns.
@@ -357,7 +357,7 @@ Note that we're visualizing here only the maximal sequences in a strategy, but t
 Based on our definitions so far, we know how to interpret contexts and types.
 We can also state that, given a program $\Gamma \vdash t: \, T$, the interpretation of that program is a strategy from the arena that corresponds to $\Gamma$'s type to the arena that corresponds to $T$.
 We can write that as $\sem{\Gamma \vdash t: \, T} :\, \sem{\Gamma} \to \sem{T}$, where $\sigma : \, A \to B$ means $\sigma$ is a strategy from arena $A$ to arena $B$.
-A subtle point perhaps obscured by this notation is that we define our interpretation $\sem{\Gamma \vdash t: \, T}$ of programs inductively on typing derivations, that is, on the tree of typing rules that concludes with $\Gamma \vdash t: \, T$.
+A subtle point perhaps obscured by this notation is that we define our interpretation $\sem{\Gamma \vdash t: \, T}$ of programs recursively on typing derivations, that is, on the tree of typing rules that concludes with $\Gamma \vdash t: \, T$.
 
 We can now begin interpreting programs of our language as strategies.
 Our approach to defining this interpretation is compositional: like we did for types and arenas, we'll look at each syntax construct of our programming language and define how to interpret it in terms of syntax we already know how to interpret, and some strategy operators we'll define along the way.
@@ -503,7 +503,7 @@ This matching and hiding behavior is how we'll define the strategy **composition
 Given a legal sequence $s : A \to B$, define $s \upharpoonright B$ as the subsequence of moves from $B$ in $s$ preserving justification pointers, and similarly $s \upharpoonright A$ for the subsequence of moves from $A$.
 
 Two legal sequences $s : A \to B$ and $t : B \to C$ are **composable**, written $s \asymp t$, when $s \upharpoonright B = t \upharpoonright B$.
-For composable sequences $s \asymp t$, define their composition $s ; t : A \to C$ inductively on their underlying sequences (writing $m^A, m^B, m^C$ to indicate which arena a move belongs to)[^zipper-lemma]:
+For composable sequences $s \asymp t$, define their composition $s ; t : A \to C$ recursively on their underlying sequences (writing $m^A, m^B, m^C$ to indicate which arena a move belongs to)[^zipper-lemma]:
 
 $$
 \begin{array}{rcll}
@@ -524,10 +524,16 @@ $$
 \sigma ; \tau = \{\, s ; t \mid s \in \sigma,\; t \in \tau,\; s \asymp t \,\} : A \to C
 $$
 
+We can think of composing strategies $\sigma: A \to B$ and $\tau: B \to C$ as a strategy that plays $A$ moves as $\sigma$, but that when $\sigma$ plays moves in $B$, it forward those same moves to $\tau$, and responds as $\tau$ would respond.
+One essential thing to note here is that $\sigma$ plays moves from $B$, but $\tau$ actually plays moves from $\overline{B}$, which are the same moves, but with a reversed Opponent/Proponent labeling.
+That means if the context plays some move $m_B$ in $\sigma$, then that same move is played by the *term* in $\tau$, and vice-versa.
+And because strategies are meant to capture only externally observable interactions between context and term, we hide the internal $B$ moves that were used to synchronize the $\sigma$ and $\tau$ interactions.
+
+
 TODO: interactive view of composition
 
-Our definition of composition captures precisely the idea of matching intermediary moves of two sequences or strategies, and hiding those moves.
-But now we need to define two other parts.
+This definition of composition captures precisely our previous idea of matching intermediary moves of two sequences or strategies, and hiding those moves.
+Now we need to define two other parts.
 First, we need to define an operator that combines the function strategy and the argument strategy in one single strategy that contains the behavior of both.
 Then, this resulting strategy will be composed with a strategy we'll define that has the behavior of, through composition, matching the argument moves in sequences of both the function and the argument strategies, like we saw in the example above.
 

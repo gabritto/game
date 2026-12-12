@@ -23,7 +23,6 @@
                 max-width: 800px;
             }
 
-            label,
             h2 {
                 display: block;
                 margin: 24px 0 8px;
@@ -44,7 +43,7 @@
             }
 
             #arena {
-                margin-top: 16px;
+                margin-top: 10px;
             }
 
             svg {
@@ -59,8 +58,8 @@
         </nav>
         <main>
             <h1>Arena</h1>
-            <form id="arena-form">
-                <label for="type-input">Type syntax</label>
+            <form id="arena-form" class="vis-form">
+                <label class="vis-title" for="type-input">Type syntax</label>
                 <div class="type-controls">
                     <div class="syntax-field">
                         <div id="type-highlight" class="syntax-highlight" aria-hidden="true"></div>
@@ -71,7 +70,7 @@
                     </div>
                     <button type="submit">Build Arena</button>
                 </div>
-                <pre id="type-error" role="alert" hidden></pre>
+                <pre id="type-error" class="syntax-error" role="alert" hidden></pre>
             </form>
             <div id="arena"></div>
         </main>

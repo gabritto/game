@@ -142,13 +142,50 @@ function typesAreEqual(t1: Type, t2: Type): CheckResult {
     }
 }
 
+function formatType(type: Type): string {
+    switch (type.kind) {
+        case "NatType":
+            return "nat";
+        case "UnitType":
+            return "unit";
+        case "FunctionType": {
+            const param = type.parameter.kind === "FunctionType"
+                ? `(${formatType(type.parameter)})`
+                : formatType(type.parameter);
+            return `${param} -> ${formatType(type.result)}`;
+        }
+        case "ProductType": {
+            const left = type.left.kind === "FunctionType"
+                ? `(${formatType(type.left)})`
+                : formatType(type.left);
+            const right = type.right.kind === "FunctionType" || type.right.kind === "ProductType"
+                ? `(${formatType(type.right)})`
+                : formatType(type.right);
+            return `${left} x ${right}`;
+        }
+    }
+}
+
 export function typingJudgmentToTypedTerm(judgment: TypingJudgment): TypedTerm {
     const [context, term] = judgmentToContextAndTerm(judgment);
-    const type = typeCheck(context, term);
-    if (type.kind === "error") {
-        throw new Error(type.message);
+    const inferred = typeCheck(context, term);
+    if (inferred.kind === "error") {
+        throw new Error(inferred.message);
     }
-    return { context: context, contextType: contextNodeToType(judgment.context), term, type: type.type };
+    if (judgment.annotatedType) {
+        const annotationCheck = typesAreEqual(judgment.annotatedType, inferred.type);
+        if (annotationCheck.kind === "error") {
+            throw new Error(
+                `Type annotation mismatch: expected ${formatType(judgment.annotatedType)}, got ${formatType(inferred.type)}`,
+            );
+        }
+    }
+    return {
+        context,
+        contextType: contextNodeToType(judgment.context),
+        term,
+        type: judgment.annotatedType ?? inferred.type,
+    };
 }
 
 // === Arenas ===
@@ -188,17 +225,38 @@ function contextToStringParts(context: Context): TypeString {
 }
 
 export function typingJudgmentToStringParts(judgment: TypingJudgment, source: string): TypeString {
-    const { bindings } = judgment.context;
+    const { bindings, emptySymbol } = judgment.context;
     const parts: TypeString[number][] = [];
     let offset = 0;
-    for (const [index, [, type]] of bindings.entries()) {
-        const { sourceStart, sourceString } = type;
-        if (sourceStart === undefined || sourceString === undefined) continue;
-        const path = contextBindingPath(bindings.length, index);
-        parts.push({ string: source.slice(offset, sourceStart) }, ...typeToStringParts(type, path));
+
+    if (bindings.length === 0 && emptySymbol) {
+        const { sourceStart, sourceString } = emptySymbol;
+        if (sourceStart > offset) parts.push({ string: source.slice(offset, sourceStart) });
+        parts.push({ string: sourceString, path: ["param"] });
         offset = sourceStart + sourceString.length;
+    } else {
+        for (const [index, [, type]] of bindings.entries()) {
+            const { sourceStart, sourceString } = type;
+            if (sourceStart === undefined || sourceString === undefined) continue;
+            const path = contextBindingPath(bindings.length, index);
+            if (sourceStart > offset) parts.push({ string: source.slice(offset, sourceStart) });
+            parts.push(...typeToStringParts(type, path));
+            offset = sourceStart + sourceString.length;
+        }
     }
-    parts.push({ string: source.slice(offset) });
+
+    if (judgment.annotatedType) {
+        const { sourceStart, sourceString } = judgment.annotatedType;
+        if (sourceStart !== undefined && sourceString !== undefined) {
+            if (sourceStart > offset) parts.push({ string: source.slice(offset, sourceStart) });
+            parts.push(...typeToStringParts(judgment.annotatedType, ["result"]));
+            offset = sourceStart + sourceString.length;
+        }
+    }
+
+    if (offset < source.length || parts.length === 0) {
+        parts.push({ string: source.slice(offset) });
+    }
     return parts;
 }
 
@@ -2673,6 +2731,8 @@ export type StrategyLayout = {
     regions: PositionedStrategyRegion[];
     headerTokens: PositionedHeaderToken[];
     typeColon?: { x: number; y: number };
+    arenaSyntaxTitleY?: number;
+    strategySequencesTitleY?: number;
     rowDividers: StrategyRowDivider[];
     backEdges: RoutedStrategyEdge[];
     unplayedEdges: RoutedStrategyEdge[];
@@ -2693,10 +2753,16 @@ export function layoutStrategyTrees(
         sequenceGap,
         headerBoxHeight,
         headerGap,
+        sectionTitleFontSize,
         legendHeight,
     } = visConfig;
     const legendWidth = 320;
-    const colonGap = 4;
+    const colonHeight = 20;
+    const titleHeight = sectionTitleFontSize + 2;
+    const colonToTitleGap = 2;
+    const titleBottomGap = 4;
+    const sectionGap = 8;
+    const graphTitleGap = 6;
 
     const rawPanels = sequenceTrees.map(entry => layoutStrategySequenceTrees(entry, paths));
     const sharedMinX = rawPanels.length > 0 ? Math.min(...rawPanels.map(panel => panel.minX)) : 0;
@@ -2711,8 +2777,11 @@ export function layoutStrategyTrees(
     const unplayedEdges: RoutedStrategyEdge[] = [];
 
     const hasHeader = rawPanels.length > 0 && rawPanels[0].headerTokens.length > 0;
-    const colonY = headerBoxHeight / 2;
-    let cursorY: number = hasHeader ? headerBoxHeight + colonGap : margin;
+    const colonY = colonHeight / 2;
+    const arenaSyntaxTitleTop = colonHeight + colonToTitleGap;
+    const arenaSyntaxTitleY = hasHeader ? arenaSyntaxTitleTop + titleHeight / 2 : undefined;
+    let strategySequencesTitleY: number | undefined;
+    let cursorY: number = hasHeader ? arenaSyntaxTitleTop + titleHeight + titleBottomGap : margin;
     let maxRight = 0;
 
     for (let i = 0; i < rawPanels.length; i++) {
@@ -2721,7 +2790,14 @@ export function layoutStrategyTrees(
         }
         const panel = rawPanels[i];
         const headerY = cursorY + headerBoxHeight / 2;
-        const topOffset = cursorY + headerBoxHeight + headerGap + regionPadding + regionTopPeak;
+        let topOffset: number;
+        if (i === 0 && hasHeader) {
+            const seqTitleTop = cursorY + headerBoxHeight + sectionGap;
+            strategySequencesTitleY = seqTitleTop + titleHeight / 2;
+            topOffset = seqTitleTop + titleHeight + graphTitleGap + regionPadding + regionTopPeak;
+        } else {
+            topOffset = cursorY + headerBoxHeight + headerGap + regionPadding + regionTopPeak;
+        }
 
         const panelHeaderTokens: PositionedHeaderToken[] = panel.headerTokens.map(token => ({
             ...token,
@@ -2811,6 +2887,8 @@ export function layoutStrategyTrees(
         regions,
         headerTokens,
         ...(typeColon ? { typeColon } : {}),
+        ...(arenaSyntaxTitleY === undefined ? {} : { arenaSyntaxTitleY }),
+        ...(strategySequencesTitleY === undefined ? {} : { strategySequencesTitleY }),
         rowDividers,
         backEdges,
         unplayedEdges,
@@ -2844,6 +2922,7 @@ export function visStrategyTrees(
         fontSize,
         unplayedFontSize,
         headerFontSize,
+        sectionTitleFontSize,
         margin,
         edgeStrokeWidth,
         nodeStrokeWidth,
@@ -2864,6 +2943,8 @@ export function visStrategyTrees(
         regions: allRegions,
         headerTokens: allHeaderTokens,
         typeColon,
+        arenaSyntaxTitleY,
+        strategySequencesTitleY,
         rowDividers: allRowDividers,
         backEdges: allBackEdges,
         unplayedEdges: allUnplayedEdges,
@@ -2939,6 +3020,33 @@ export function visStrategyTrees(
             .attr("font-weight", "normal")
             .attr("font-style", "normal")
             .text(":");
+    }
+
+    if (arenaSyntaxTitleY !== undefined || strategySequencesTitleY !== undefined) {
+        const sectionTitles = svg.append("g")
+            .attr("class", "vis-svg-section-titles")
+            .attr("font-family", fontFamily)
+            .attr("font-size", sectionTitleFontSize)
+            .attr("font-weight", "bold")
+            .attr("fill", "currentColor");
+
+        if (arenaSyntaxTitleY !== undefined) {
+            sectionTitles.append("text")
+                .attr("x", 0)
+                .attr("y", arenaSyntaxTitleY)
+                .attr("dominant-baseline", "central")
+                .attr("text-anchor", "start")
+                .text("Arena syntax");
+        }
+
+        if (strategySequencesTitleY !== undefined) {
+            sectionTitles.append("text")
+                .attr("x", 0)
+                .attr("y", strategySequencesTitleY)
+                .attr("dominant-baseline", "central")
+                .attr("text-anchor", "start")
+                .text("Strategy sequences");
+        }
     }
 
     renderArenaHeaderTokens(svg, allHeaderTokens, paths, token => token.y, fontFamily, "strategy-headers", "strategy-header-token");

@@ -1,5 +1,5 @@
 import { arenaFromType, arenaToStringAndTree, indexArenaStringPaths, renderSyntaxParts, typeToStringParts, visArena } from "./arena.js";
-import { parseStrategyInput, parseType, type TypeNode } from "./parser.js";
+import { parseType, parseTypingJudgment, type TypeNode } from "./parser.js";
 import { arenaStrings, evalArenaStrings, typedTermToStrategyString, typingJudgmentToStringParts, typingJudgmentToTypedTerm, visEvalStrategy, visStrategy } from "./strategy.js";
 
 export type VisualizerBindings = {
@@ -26,6 +26,11 @@ function createVisualizerShell(options: {
     const form = document.createElement("form");
     form.className = "vis-form";
 
+    const label = document.createElement("label");
+    label.className = "vis-title";
+    label.htmlFor = inputId;
+    label.textContent = options.labelText;
+
     const controls = document.createElement("div");
     controls.className = "syntax-controls";
 
@@ -44,7 +49,6 @@ function createVisualizerShell(options: {
     input.required = true;
     input.autocomplete = "off";
     input.spellcheck = false;
-    input.setAttribute("aria-label", options.labelText);
     input.setAttribute("aria-describedby", errorId);
 
     syntaxField.append(highlight, input);
@@ -61,20 +65,12 @@ function createVisualizerShell(options: {
     errorMessage.setAttribute("role", "alert");
     errorMessage.hidden = true;
 
-    form.append(controls, errorMessage);
+    form.append(label, controls, errorMessage);
 
     const output = document.createElement("div");
     output.className = "vis-output";
 
     return { form, input, highlight, errorMessage, output };
-}
-
-function createErrorBanner(error: unknown): HTMLPreElement {
-    const errorMessage = document.createElement("pre");
-    errorMessage.className = "syntax-error";
-    errorMessage.setAttribute("role", "alert");
-    errorMessage.textContent = error instanceof Error ? error.message : String(error);
-    return errorMessage;
 }
 
 export function bindArenaVisualizer(options: VisualizerBindings): void {
@@ -90,7 +86,7 @@ export function bindArenaVisualizer(options: VisualizerBindings): void {
 
             const graph = document.createElement("div");
             graph.className = "arena-graph";
-            graph.append(visArena(arena, arenaTree, arenaString, paths, false));
+            graph.append(visArena(arena, arenaTree, arenaString, paths));
             output.replaceChildren(graph);
 
             const matchedText = type.sourceString ?? source;
@@ -138,39 +134,86 @@ function renderEvalSyntax(argumentType: TypeNode, resultType: TypeNode): Documen
     return fragment;
 }
 
+function parseExplainerEvalTypes(source: string): [TypeNode, TypeNode] {
+    const match = /^\s*ev\s*\(([\s\S]*)\)\s*$/.exec(source);
+    if (!match) {
+        throw new SyntaxError("Expected ev(A, B)");
+    }
+    const inner = match[1];
+    let depth = 0;
+    let commaIndex = -1;
+    for (let i = 0; i < inner.length; i++) {
+        const ch = inner[i];
+        if (ch === "(") depth++;
+        else if (ch === ")") depth--;
+        else if (ch === "," && depth === 0) {
+            if (commaIndex !== -1) throw new SyntaxError("Expected exactly two types in ev(A, B)");
+            commaIndex = i;
+        }
+    }
+    if (commaIndex === -1) {
+        throw new SyntaxError("Expected two comma-separated types in ev(A, B)");
+    }
+    return [parseType(inner.slice(0, commaIndex)), parseType(inner.slice(commaIndex + 1))];
+}
+
 function buildStrategyDisplay(source: string, syntaxId?: string): {
     highlightContent?: DocumentFragment;
     syntax: HTMLParagraphElement;
-    sequences: HTMLDivElement;
+    svg: SVGSVGElement;
 } {
-    const parsed = parseStrategyInput(source);
-    const syntax = document.createElement("p");
-    syntax.className = "syntax-output";
-    if (syntaxId) syntax.id = syntaxId;
-
-    const sequences = document.createElement("div");
-    sequences.className = "strategy-sequences";
-
-    if (parsed.kind === "EvalStrategy") {
-        const [from, to] = evalArenaStrings(parsed.argumentType, parsed.resultType);
-        const paths = indexArenaStringPaths([...from, ...to]);
-        syntax.append(renderEvalSyntax(parsed.argumentType, parsed.resultType));
-        sequences.append(visEvalStrategy(parsed.argumentType, parsed.resultType, paths));
-        return { syntax, sequences };
-    }
-
-    const { judgment } = parsed;
+    const judgment = parseTypingJudgment(source);
     const typedTerm = typingJudgmentToTypedTerm(judgment);
     const [from, to] = arenaStrings(typedTerm);
     const paths = indexArenaStringPaths([...from, ...to]);
 
+    const syntax = document.createElement("p");
+    syntax.className = "syntax-output";
+    if (syntaxId) syntax.id = syntaxId;
     syntax.append(renderSyntaxParts(typedTermToStrategyString(typedTerm), paths));
-    sequences.append(visStrategy(typedTerm, paths));
+
+    const svg = visStrategy(typedTerm, paths);
     return {
         highlightContent: renderSyntaxParts(typingJudgmentToStringParts(judgment, source), paths),
         syntax,
-        sequences,
+        svg,
     };
+}
+
+function buildEvalStrategyDisplay(source: string, syntaxId?: string): {
+    syntax: HTMLParagraphElement;
+    svg: SVGSVGElement;
+} {
+    const [argumentType, resultType] = parseExplainerEvalTypes(source);
+    const [from, to] = evalArenaStrings(argumentType, resultType);
+    const paths = indexArenaStringPaths([...from, ...to]);
+
+    const syntax = document.createElement("p");
+    syntax.className = "syntax-output";
+    if (syntaxId) syntax.id = syntaxId;
+    syntax.append(renderEvalSyntax(argumentType, resultType));
+
+    const svg = visEvalStrategy(argumentType, resultType, paths);
+    return { syntax, svg };
+}
+
+function renderStrategyOutput(
+    output: HTMLElement,
+    syntax: HTMLParagraphElement,
+    svg: SVGSVGElement,
+): void {
+    const syntaxSection = document.createElement("div");
+    syntaxSection.className = "vis-syntax-section";
+    const syntaxTitle = document.createElement("div");
+    syntaxTitle.className = "vis-title";
+    syntaxTitle.textContent = "Strategy syntax";
+    syntaxSection.append(syntaxTitle, syntax);
+
+    const sequences = document.createElement("div");
+    sequences.className = "strategy-sequences";
+    sequences.append(svg);
+
+    output.replaceChildren(syntaxSection, sequences);
 }
 
 export function bindStrategyVisualizer(options: VisualizerBindings): void {
@@ -179,13 +222,12 @@ export function bindStrategyVisualizer(options: VisualizerBindings): void {
     const renderStrategy = () => {
         highlight.replaceChildren();
         try {
-            const { highlightContent, syntax, sequences } = buildStrategyDisplay(input.value, syntaxId);
+            const { highlightContent, syntax, svg } = buildStrategyDisplay(input.value, syntaxId);
             if (highlightContent) {
                 highlight.append(highlightContent);
                 highlight.scrollLeft = input.scrollLeft;
             }
-
-            output.replaceChildren(syntax, sequences);
+            renderStrategyOutput(output, syntax, svg);
             input.removeAttribute("aria-invalid");
             errorMessage.textContent = "";
             errorMessage.hidden = true;
@@ -207,24 +249,8 @@ export function bindStrategyVisualizer(options: VisualizerBindings): void {
     renderStrategy();
 }
 
-export function mountArenaVisualizer(host: HTMLElement, source: string, isStatic = false): void {
+export function mountArenaVisualizer(host: HTMLElement, source: string): void {
     host.classList.add("embedded-vis", "embedded-arena");
-    if (isStatic) {
-        host.classList.add("embedded-static");
-        try {
-            const type = parseType(source);
-            const arena = arenaFromType(type);
-            const { arenaString, arenaTree } = arenaToStringAndTree(arena);
-            const paths = indexArenaStringPaths(arenaString);
-            const graph = document.createElement("div");
-            graph.className = "arena-graph";
-            graph.append(visArena(arena, arenaTree, arenaString, paths, true));
-            host.replaceChildren(graph);
-        } catch (error) {
-            host.replaceChildren(createErrorBanner(error));
-        }
-        return;
-    }
 
     const shell = createVisualizerShell({
         inputName: "type",
@@ -236,38 +262,52 @@ export function mountArenaVisualizer(host: HTMLElement, source: string, isStatic
     bindArenaVisualizer(shell);
 }
 
-export function mountStrategyVisualizer(host: HTMLElement, source: string, isStatic = false): void {
+export function mountStrategyVisualizer(host: HTMLElement, source: string): void {
     host.classList.add("embedded-vis", "embedded-strategy");
-    if (isStatic) {
-        host.classList.add("embedded-static");
-        try {
-            const { syntax, sequences } = buildStrategyDisplay(source);
-
-            const grid = document.createElement("div");
-            grid.className = "vis-static-grid";
-
-            const syntaxTitle = document.createElement("div");
-            syntaxTitle.className = "vis-side-title";
-            syntaxTitle.textContent = "Strategy syntax";
-
-            const sequencesTitle = document.createElement("div");
-            sequencesTitle.className = "vis-side-title vis-side-title-graph";
-            sequencesTitle.textContent = "Strategy sequences";
-
-            grid.append(syntaxTitle, syntax, sequencesTitle, sequences);
-            host.replaceChildren(grid);
-        } catch (error) {
-            host.replaceChildren(createErrorBanner(error));
-        }
-        return;
-    }
 
     const shell = createVisualizerShell({
         inputName: "term",
-        labelText: "Well-typed term syntax",
+        labelText: "Program syntax",
         buttonText: "Build Strategy",
         initialValue: source,
     });
     host.replaceChildren(shell.form, shell.output);
     bindStrategyVisualizer(shell);
+}
+
+export function mountEvalStrategyVisualizer(host: HTMLElement, source: string): void {
+    host.classList.add("embedded-vis", "embedded-strategy");
+
+    const shell = createVisualizerShell({
+        inputName: "term",
+        labelText: "Program syntax",
+        buttonText: "Build Strategy",
+        initialValue: source,
+    });
+    host.replaceChildren(shell.form, shell.output);
+
+    const { form, input, highlight, errorMessage, output } = shell;
+    const renderEval = () => {
+        highlight.replaceChildren();
+        try {
+            const { syntax, svg } = buildEvalStrategyDisplay(input.value);
+            renderStrategyOutput(output, syntax, svg);
+            input.removeAttribute("aria-invalid");
+            errorMessage.textContent = "";
+            errorMessage.hidden = true;
+        } catch (error) {
+            output.replaceChildren();
+            input.setAttribute("aria-invalid", "true");
+            errorMessage.textContent = error instanceof Error ? error.message : String(error);
+            errorMessage.hidden = false;
+        }
+    };
+
+    input.addEventListener("input", () => highlight.replaceChildren());
+    form.addEventListener("submit", event => {
+        event.preventDefault();
+        renderEval();
+    });
+
+    renderEval();
 }

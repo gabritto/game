@@ -1,8 +1,8 @@
 Language {
-	Type = ProductType "->" Type  -- function
+	Type = ProductType arrowOp Type  -- function
 	     | ProductType
 
-	ProductType = ProductType "x" TypeAtom  -- product
+	ProductType = ProductType productOp TypeAtom  -- product
 	            | TypeAtom
 
 	TypeAtom = "nat"          -- nat
@@ -12,7 +12,7 @@ Language {
 	Term = Lambda
 	     | Addition
 
-	Lambda = "\\" identifier ":" Type "." Term
+	Lambda = lambdaOp identifier ":" Type "." Term
 
 	Addition = Addition "+" Application  -- plus
 	         | Application
@@ -23,18 +23,25 @@ Language {
 	TermAtom = number          -- number
 	         | identifier      -- variable
 	         | "(" Term ")"  -- paren
-			 | "()" 		-- unit
+	         | "()"          -- unit
 
-	TypingJudgment = TypingContext "|-" Term
+	TypingJudgment = TypingContext turnstile Term TypeAnnotation?
 
-	EvalStrategy = "ev" "(" Type "," Type ")"
+	TypeAnnotation = ":" Type
 
-	TypingContext = ListOf<TypeBinding, ",">
+	TypingContext = emptyContext               -- empty
+	              | ListOf<TypeBinding, ",">   -- bindings
 
 	TypeBinding = identifier ":" Type
 
-	identifier = ~keyword letter identifierPart*
-	identifierPart = alnum | "_"
+	arrowOp = "->" | "→"
+	productOp = "x" | "×"
+	lambdaOp = "\\" | "λ"
+	turnstile = "|-" | "⊢"
+	emptyContext = "·" | "⋅" | "."
+
+	identifier = ~keyword ~"λ" letter identifierPart*
+	identifierPart = ~"λ" (alnum | "_")
 	keyword = ("nat" | "unit") ~identifierPart
 	number = digit+
 }

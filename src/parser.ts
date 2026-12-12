@@ -25,23 +25,17 @@ export type TermNode =
 	| { kind: "Application"; callee: TermNode; argument: TermNode }
 	| { kind: "Addition"; left: TermNode; right: TermNode };
 
+export type LocatedTypeNode = TypeNode & { sourceStart?: number };
+
 export type TypingJudgment = {
 	context: ContextNode;
 	term: TermNode;
+	annotatedType?: LocatedTypeNode;
 };
-
-export type EvalStrategyNode = {
-	kind: "EvalStrategy";
-	argumentType: TypeNode & { sourceStart?: number };
-	resultType: TypeNode & { sourceStart?: number };
-};
-
-export type StrategyInput =
-	| { kind: "TypingJudgment"; judgment: TypingJudgment }
-	| EvalStrategyNode;
 
 export type ContextNode = {
-	bindings: [string, TypeNode & { sourceStart?: number }][]
+	bindings: [string, LocatedTypeNode][];
+	emptySymbol?: { sourceString: string; sourceStart: number };
 };
 
 export const languageGrammar = ohm.grammar(grammarSource);
@@ -50,7 +44,6 @@ const semantics = languageGrammar
 	.createSemantics()
 	.addOperation<TypeNode>("toType", {
 		Type_function(parameter, _arrow, result) {
-			parameter.source
 			return {
 				kind: "FunctionType",
 				sourceString: this.sourceString,
@@ -120,25 +113,31 @@ const semantics = languageGrammar
 			};
 		},
 	})
+	.addOperation<LocatedTypeNode>("toTypeAnnotation", {
+		TypeAnnotation(_colon, type) {
+			return { ...type.toType(), sourceStart: type.source.startIdx };
+		},
+	})
 	.addOperation<TypingJudgment>("toTypingJudgment", {
-		TypingJudgment(context, _turnstile, term) {
-			return {
+		TypingJudgment(context, _turnstile, term, annotationOpt) {
+			const judgment: TypingJudgment = {
 				context: context.toContext(),
 				term: term.toTerm(),
 			};
-		},
-	})
-	.addOperation<EvalStrategyNode>("toEvalStrategy", {
-		EvalStrategy(_ev, _open, argumentType, _comma, resultType, _close) {
-			return {
-				kind: "EvalStrategy",
-				argumentType: { ...argumentType.toType(), sourceStart: argumentType.source.startIdx },
-				resultType: { ...resultType.toType(), sourceStart: resultType.source.startIdx },
-			};
+			if (annotationOpt.children.length > 0) {
+				judgment.annotatedType = annotationOpt.child(0).toTypeAnnotation();
+			}
+			return judgment;
 		},
 	})
 	.addOperation<ContextNode>("toContext", {
-		TypingContext(bindings) {
+		TypingContext_empty(dot) {
+			return {
+				bindings: [],
+				emptySymbol: { sourceString: dot.sourceString, sourceStart: dot.source.startIdx },
+			};
+		},
+		TypingContext_bindings(bindings) {
 			return {
 				bindings: bindings.asIteration().children.map(binding => {
 					const [name, _colon, type] = binding.children;
@@ -170,19 +169,4 @@ export function parseTypingJudgment(source: string): TypingJudgment {
 		throw new SyntaxError(match.message);
 	}
 	return semantics(match).toTypingJudgment();
-}
-
-export function parseEvalStrategy(source: string): EvalStrategyNode {
-	const match = languageGrammar.match(source, "EvalStrategy");
-	if (match.failed()) {
-		throw new SyntaxError(match.message);
-	}
-	return semantics(match).toEvalStrategy();
-}
-
-export function parseStrategyInput(source: string): StrategyInput {
-	if (/^\s*ev\s*\(/.test(source)) {
-		return parseEvalStrategy(source);
-	}
-	return { kind: "TypingJudgment", judgment: parseTypingJudgment(source) };
 }

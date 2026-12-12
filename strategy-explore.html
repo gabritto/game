@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Strategy Operators &amp; Built-in Strategies</title>
+        <link rel="stylesheet" href="/src/strategy-explore/buttons.css">
+        <link rel="stylesheet" href="/src/strategy-explore/syntax-input.css">
+        <style>
+            body {
+                margin: 24px;
+                font-family: "KaTeX_Main", Georgia, serif;
+            }
+
+            nav {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 16px;
+                margin-bottom: 24px;
+            }
+
+            form {
+                max-width: 860px;
+            }
+        </style>
+    </head>
+    <body>
+        <nav aria-label="Primary navigation">
+            <a href="/">Explainer</a>
+            <a href="/arena.html">Arena</a>
+            <a href="/strategy.html">Strategy</a>
+        </nav>
+        <main>
+            <h1>Strategy Operators &amp; Built-in Strategies</h1>
+            <div id="mode-selector" class="mode-selector"></div>
+            <form id="operator-form" class="operator-form">
+                <p id="operator-signature" class="operator-signature"></p>
+                <div id="operator-fields" class="operator-fields"></div>
+                <p id="operator-hint" class="operator-hint"></p>
+                <div class="operator-actions">
+                    <button id="operator-submit" type="submit">Apply</button>
+                </div>
+                <pre id="operator-error" class="syntax-error" role="alert" hidden></pre>
+            </form>
+            <div id="operator-output" class="operator-output"></div>
+        </main>
+        <script type="module" src="/src/strategy-explore/strategy-page.ts"></script>
+    </body>
+</html>

@@ -298,6 +298,7 @@ export const visConfig = {
     innerRadius: 21,
     fontSize: 16,
     highlightedVarFontScale: 1.4,
+    highlightedVarBackground: "#ffeb3b",
     unplayedNodeRadius: 20,
     unplayedInnerRadius: 14,
     unplayedFontSize: 12,
@@ -321,9 +322,7 @@ export const visConfig = {
     headerHighlightPaddingX: 2,
     headerBoxRadius: 3,
     headerGap: 20,
-    sideTitleFontSize: 13,
-    sideTitleWidth: 96,
-    sideTitleGap: 16,
+    sectionTitleFontSize: 16,
     edgeStrokeWidth: 2,
     nodeStrokeWidth: 2.5,
     rowDividerStrokeWidth: 2,
@@ -344,7 +343,7 @@ if (typeof document !== "undefined") {
     rootStyle.setProperty("--syntax-font-size", `${syntaxFontSize}px`);
     rootStyle.setProperty("--arena-highlight-padding-x", `${visConfig.headerHighlightPaddingX}px`);
     rootStyle.setProperty("--arena-highlight-radius", `${visConfig.headerBoxRadius}px`);
-    rootStyle.setProperty("--vis-side-title-font-size", `${visConfig.sideTitleFontSize}px`);
+    rootStyle.setProperty("--vis-title-font-size", `${visConfig.sectionTitleFontSize}px`);
 }
 
 export type ArenaBackgroundRegion = {
@@ -412,7 +411,7 @@ export function nodeBorderOffset(
 }
 
 const backgroundPalette = d3.schemePastel2.filter(color =>
-    !["#cbd5e8"].includes(color)
+    !["#cbd5e8", "#fff2ae"].includes(color)
 ).map(color => d3.interpolateRgb("#fff", color)(0.6));
 
 export function getArenaColor(id: number): string {
@@ -617,6 +616,65 @@ export function bindLinkedVarHighlights(
     }
 
     const scale = visConfig.highlightedVarFontScale;
+    const highlightBg = visConfig.highlightedVarBackground;
+    const svgNs = "http://www.w3.org/2000/svg";
+    const highlightRects = new Map<SVGTSpanElement, SVGRectElement>();
+
+    const removeHighlightRect = (span: SVGTSpanElement) => {
+        const existing = highlightRects.get(span);
+        if (existing) {
+            existing.remove();
+            highlightRects.delete(span);
+        }
+    };
+
+    const showHighlightRect = (span: SVGTSpanElement) => {
+        removeHighlightRect(span);
+        const textEl = span.parentElement;
+        const nodeGroup = textEl?.parentElement;
+        if (!(textEl instanceof SVGTextElement) || !(nodeGroup instanceof SVGGElement)) return;
+        const ctm = nodeGroup.getScreenCTM();
+        if (!ctm) return;
+        const inv = ctm.inverse();
+
+        const rects = [span.getBoundingClientRect()];
+        for (const child of span.querySelectorAll("tspan")) {
+            rects.push(child.getBoundingClientRect());
+        }
+        const left = Math.min(...rects.map(r => r.left));
+        const top = Math.min(...rects.map(r => r.top));
+        const right = Math.max(...rects.map(r => r.right));
+        const bottom = Math.max(...rects.map(r => r.bottom));
+        if (right <= left || bottom <= top) return;
+
+        const p1 = new DOMPoint(left, top).matrixTransform(inv);
+        const p2 = new DOMPoint(right, bottom).matrixTransform(inv);
+        const rawW = p2.x - p1.x;
+        const rawH = p2.y - p1.y;
+        // KaTeX_Main reports tall math ascender/descender headroom above lowercase `n` and below subscripts;
+        // trim vertical ascent/descent excess so the highlight box hugs `n_i` tightly.
+        const trimTop = rawH * 0.24;
+        const trimBottom = rawH * 0.14;
+        const padX = 2.5;
+        const x = p1.x - padX;
+        const y = p1.y + trimTop;
+        const width = rawW + padX * 2;
+        const height = Math.max(4, rawH - trimTop - trimBottom);
+
+        const bgRect = document.createElementNS(svgNs, "rect");
+        bgRect.setAttribute("class", "label-var-highlight-bg");
+        bgRect.setAttribute("x", String(x));
+        bgRect.setAttribute("y", String(y));
+        bgRect.setAttribute("width", String(width));
+        bgRect.setAttribute("height", String(height));
+        bgRect.setAttribute("rx", "3");
+        bgRect.setAttribute("fill", highlightBg);
+        bgRect.setAttribute("pointer-events", "none");
+
+        nodeGroup.insertBefore(bgRect, textEl);
+        highlightRects.set(span, bgRect);
+    };
+
     const setHighlighted = (spans: readonly SVGTSpanElement[], active: boolean) => {
         for (const span of spans) {
             span.classList.toggle("label-var-highlighted", active);
@@ -624,6 +682,12 @@ export function bindLinkedVarHighlights(
                 span.setAttribute("font-size", `${scale}em`);
             } else {
                 span.removeAttribute("font-size");
+                removeHighlightRect(span);
+            }
+        }
+        if (active) {
+            for (const span of spans) {
+                showHighlightRect(span);
             }
         }
     };
@@ -1348,7 +1412,6 @@ export function visArena(
     arenaTree: ArenaTree,
     arenaString: ArenaString,
     paths = indexArenaStringPaths(arenaString),
-    isStatic = false,
 ) {
     const {
         nodeRadius,
@@ -1358,10 +1421,7 @@ export function visArena(
         regionTopPeak,
         margin,
         headerBoxHeight,
-        headerGap,
-        sideTitleFontSize,
-        sideTitleWidth,
-        sideTitleGap,
+        sectionTitleFontSize,
         edgeStrokeWidth,
         nodeStrokeWidth,
         arrowMarkerSize,
@@ -1373,10 +1433,18 @@ export function visArena(
     const fontFamily = getComputedStyle(document.body).fontFamily;
 
     const layout = layoutArena(arena, arenaTree, paths);
-    const headerCenterY = margin + headerBoxHeight / 2;
-    const topOffset = margin + headerBoxHeight + headerGap + regionPadding + regionTopPeak;
-    const contentLeft = isStatic ? sideTitleWidth + sideTitleGap : margin;
-    const dx = contentLeft - layout.minX;
+    const titleHeight = sectionTitleFontSize + 2;
+    const titleTopPad = 2;
+    const titleBottomGap = 4;
+    const sectionGap = 8;
+    const graphTitleGap = 6;
+    const arenaSyntaxTitleY = titleTopPad + titleHeight / 2;
+    const headerTop = titleTopPad + titleHeight + titleBottomGap;
+    const headerCenterY = headerTop + headerBoxHeight / 2;
+    const arenaGraphTitleTop = headerTop + headerBoxHeight + sectionGap;
+    const arenaGraphTitleY = arenaGraphTitleTop + titleHeight / 2;
+    const topOffset = arenaGraphTitleTop + titleHeight + graphTitleGap + regionPadding + regionTopPeak;
+    const dx = margin - layout.minX;
 
     const headerTokens: HeaderToken[] = layout.headerTokens.map(token => ({
         ...token,
@@ -1406,7 +1474,7 @@ export function visArena(
         };
     });
 
-    const width = Math.max(contentLeft + legendWidth + margin, contentLeft + layout.width + margin);
+    const width = Math.max(legendWidth + margin * 2, layout.width + margin * 2);
     const height = Math.max(160, topOffset + layout.maxY + margin) + legendHeight;
 
     // == View ==
@@ -1416,7 +1484,7 @@ export function visArena(
         .attr("height", height)
         .attr("role", "img")
         .attr("aria-label", `Arena for ${arenaString.map(piece => piece.string).join("")}`)
-        .style("max-width", "100%")
+        .style("max-width", "none")
         .style("height", "auto");
 
     const visualizationId = nextVisualizationId++;
@@ -1451,28 +1519,26 @@ export function visArena(
         .attr("d", "M0,-4L10,0L0,4Z")
         .attr("fill", "#000");
 
-    if (isStatic) {
-        const sideTitles = svg.append("g")
-            .attr("class", "arena-side-titles")
-            .attr("font-family", fontFamily)
-            .attr("font-size", sideTitleFontSize)
-            .attr("font-weight", "bold")
-            .attr("fill", "#444");
+    const sectionTitles = svg.append("g")
+        .attr("class", "vis-svg-section-titles")
+        .attr("font-family", fontFamily)
+        .attr("font-size", sectionTitleFontSize)
+        .attr("font-weight", "bold")
+        .attr("fill", "currentColor");
 
-        sideTitles.append("text")
-            .attr("x", 2)
-            .attr("y", headerCenterY)
-            .attr("dominant-baseline", "central")
-            .attr("text-anchor", "start")
-            .text("Arena syntax");
+    sectionTitles.append("text")
+        .attr("x", 0)
+        .attr("y", arenaSyntaxTitleY)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "start")
+        .text("Arena syntax");
 
-        sideTitles.append("text")
-            .attr("x", 2)
-            .attr("y", topOffset)
-            .attr("dominant-baseline", "central")
-            .attr("text-anchor", "start")
-            .text("Arena graph");
-    }
+    sectionTitles.append("text")
+        .attr("x", 0)
+        .attr("y", arenaGraphTitleY)
+        .attr("dominant-baseline", "central")
+        .attr("text-anchor", "start")
+        .text("Arena graph");
 
     renderArenaHeaderTokens(svg, headerTokens, paths, headerCenterY, fontFamily, "arena-headers", "arena-header-token");
 
@@ -1555,7 +1621,7 @@ export function visArena(
     // == Legend ==
     const legend = svg.append("g")
         .attr("class", "arena-legend")
-        .attr("transform", `translate(${contentLeft},${height - legendHeight + 16})`)
+        .attr("transform", `translate(${margin},${height - legendHeight + 16})`)
         .attr("font-family", fontFamily)
         .attr("font-size", legendFontSize);
 

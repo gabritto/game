@@ -1,3 +1,20 @@
+.vis-form {
+    display: flex;
+    flex-direction: column;
+}
+
+.vis-title {
+    display: block;
+    margin: 0 0 4px;
+    font-size: var(--vis-title-font-size, 16px);
+    font-weight: bold;
+    line-height: 1.2;
+}
+
+.vis-syntax-section > .vis-title {
+    margin-bottom: 2px;
+}
+
 .syntax-controls {
     display: flex;
     flex-wrap: wrap;
@@ -69,11 +86,14 @@
     line-height: 0;
 }
 
+.embedded-vis > .vis-output {
+    margin-top: 10px;
+}
+
 .embedded-strategy > .vis-output {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    margin-top: 12px;
+    gap: 2px;
 }
 
 .arena-graph,
@@ -84,27 +104,6 @@
 .arena-graph > svg,
 .strategy-sequences > svg {
     display: block;
-}
-
-.vis-static-grid {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    column-gap: 16px;
-    row-gap: 4px;
-    align-items: start;
-}
-
-.vis-side-title {
-    font-size: var(--vis-side-title-font-size, 13px);
-    font-weight: bold;
-    color: #444;
-    white-space: nowrap;
-    align-self: center;
-}
-
-.vis-side-title-graph {
-    align-self: start;
-    padding-top: 36px;
 }
 
 .explainer-figure {
