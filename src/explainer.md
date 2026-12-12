@@ -604,7 +604,7 @@ $$
 $$
 
 We already have all the components we need to define this.
-The idea is that the two strategies corresponding to each natural number are strategies from the context arena to the $Nat$ arena, and so, their legal sequences each end with some number move as the initial move in the result arena.
+The idea is that the two strategies corresponding to each natural number are strategies from the context arena to the $Nat$ arena, and so, their legal sequences each end with some number move as the initial move in the term arena.
 If we pair those two strategies, then we end up with a strategy that ends with the two number moves combined, and now we can compose it with an *addition* strategy $\mathrm{plus}$ which receives the combined numbers and returns their sum:
 
 $$

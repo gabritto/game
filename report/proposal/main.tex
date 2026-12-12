@@ -14,6 +14,8 @@
 \usepackage{hyperref}
 \usepackage[capitalise]{cleveref}
 
+\newcommand{\sem}[1]{\llbracket #1 \rrbracket}
+
 
 \title{Visualizing call-by-value game semantics}
 \author{Gabriela Araujo Britto \href{mailto:garaujobritto@gmail.com}{garaujobritto@gmail.com}}
@@ -84,13 +86,12 @@ We write this as $\llbracket nat \rrbracket = Nat$.
 In a similar way, we interpret $unit$ as the arena $\mathbbm{1} = \braket{\{ * \}, \lambda_{\mathbbm{1}}(*) = PA, \cdot \vdash_{\mathbbm{1}} *}$.
 
 
-
 A strategy in turn is the interpretation of a program $\Gamma \vdash t : T$, i.e. a term $t$ of type $T$ together with its context $\Gamma$.
-A strategy is a set of justified sequences of moves from one arena $A$ to another arena $B$.
-By justified sequence of moves, we mean a sequence of moves in which moves are connected by justification pointers pointing from an enabling move to the moves it enabled.
-More formally, a \textbf{justified sequence} $s$ from arena $A$ to arena $B$ is a pair $\braket{\underline{s}, \curvearrowright}$ where:
+As we said before, strategies capture interactions between the term and the context of a program, and the structure of these interactions is dictated by two arenas: a \textit{context arena}, which corresponds to interpreting the type of the context, and a \textit{term arena}, which corresponds to interpreting the type of the term. Therefore a strategy is always from one context arena $A$ to a term arena $B$.
+
+The interactions that a strategy captures are represented by \textbf{justified sequences} of moves from context arena $A$ to term arena $B$, where a justified sequence $s$ from arena $A$ to arena $B$ is a pair $\braket{\underline{s}, \curvearrowright}$ where:
 \begin{itemize}
-    \item $\underline{s}$ is a sequence $m_0 m_1 \cdots m_{n}$ of moves in $M_{\overline{A}} \uplus M_{B}$, i.e. a sequence of moves in the disjoint union of moves of $\overline{A}$ and $B$
+    \item $\underline{s}$ is a sequence $m_0 m_1 \cdots m_{n}$ of moves in $M_{\overline{A}} \uplus M_{B}$, i.e. a sequence of moves in the disjoint union of moves of $\overline{A}$ and $B$, where $\overline{A}$ is $A$ but with Opponent and Proponent labels reversed;
     \item $\curvearrowright$ is a justification relation between indices of the sequence. $i \curvearrowright j$ means ``$i$ justifies $j$'', and it is such that:
     \begin{itemize}
         \item if $i \curvearrowright j$, then $i < j$;
@@ -98,24 +99,22 @@ More formally, a \textbf{justified sequence} $s$ from arena $A$ to arena $B$ is 
         \item $m_{0}$ is an initial move in $\overline{A}$ and has no justifier, and there is at most one other index $k$ in the sequence without a justifier, such that $m_{k}$ must be an initial move in $B$;
         \item if $i \curvearrowright j$, then either $m_{i} \vdash_{\overline{A}} m_{j}$ or $m_{i} \vdash_{B} m_{j}$, that is, justification respects $\overline{A}$ and $B$'s enabling relations.
     \end{itemize}
-    \item In a justified sequence from $A$ to $B$, moves from arena $A$ have reversed O-P labels; we represent this new labeling function by $\overline{\lambda_{A}}$.
-    Similarly, we write $\overline{A}$ for $A$ but with labeling function $\overline{\lambda_{A}}$.
 \end{itemize}
-Then, a \textbf{strategy} $\sigma$ from $A$ to $B$ is a prefix-closed set of justified sequences from $A$ to $B$.
-Prefix-closed means that if a sequence $sm$ is in $\sigma$, then $s$ is in $\sigma$.
-As an example of a strategy, consider a language with natural number constants.
-The program $\cdot \vdash 3 : nat$ is interpreted as a strategy from the empty context arena, $\mathbbm{1}$, which has only a single initial move $*$, to the arena $Nat$ of natural numbers.
-This strategy is exactly $\{\varepsilon, *,  * \, 3 \}$, where $\varepsilon$ stands for the empty sequence.
+
+Then, a \textbf{strategy} $\sigma$ from $A$ to $B$ is a set of justified sequences from $A$ to $B$.
+
+Putting all of those definitions together, we have that a program $\Gamma \vdash t : T$ is interpreted as a strategy from context arena $\sem{\Gamma}$ to term arena $\sem{T}$.
+As an example, program $\cdot \vdash 3 : nat$ is interpreted as a strategy from the empty context arena, $\mathbbm{1}$, which has only a single initial move $*$, to the arena $Nat$ of natural numbers.
+This strategy is exactly the set $\{\varepsilon, *,  * \, 3 \}$, where $\varepsilon$ stands for the empty justified sequence.
 We write this as $\llbracket \cdot \vdash 3 : nat \rrbracket = \{\varepsilon, *,  * \, 3 \}$.
 
-Besides those basic concepts, there are operators which we can use to combine arenas and strategies.
-Just as there are type operators in a programming language, there are arena operators in game semantics.
-For instance, the function type operator $\to$, which given two types, $T_1$ and $T_2$, constructs a function type $T_1 \to T_2$, has an equivalent operator in game semantics.
-The $\Rightarrow$ operator on arenas takes two arenas, $A$ and $B$, and constructs a new arena $A \Rightarrow B$.
-Similarly, the product type operator $\times$ gives rise to the tensor product operator $\otimes$ on arenas.
-% TODO: actually define this?
+Just as we define the syntax of types of our language by defining base types and type operators which construct new types from existing types, we define our interpretation of types as arenas by defining \textbf{base arenas}, which correspond to base types, and \textbf{arena operators}, which correspond to type operators and also construct new arenas from existing arenas.
+For instance, the type operator $\to$, which given two types $T_1$ and $T_2$ constructs a function type $T_1 \to T_2$, corresponds to the arena operator $\Rightarrow$, which given two arenas $A$ and $B$ constructs arena $A \Rightarrow B$.
 
-For combining strategies, the basic operator is composition: given strategies $\sigma$ from arena $A$ to $B$, and $\tau$ from $B$ to $C$, we can compose $\sigma$ and $\tau$, indicated by $\sigma;\tau$, and obtain a new strategy from $A$ to $C$.
+In the same vein, just as we define the syntax of terms in our language by defining syntactic constructs which construct new terms from existing ones, we define our interpretation of programs as strategies as a combination of existing strategies and strategy operators.
+
+As an example, we can combine existing strategies via the composition operator $;$.
+Given strategies $\sigma$ from arena $A$ to $B$, and $\tau$ from $B$ to $C$, we can compose $\sigma$ and $\tau$, indicated by $\sigma;\tau$, and obtain a new strategy from $A$ to $C$.
 Strategy composition works by combining all pairs of composable justified sequences $s$, $t$ (written $s \asymp t$), where $s$ is from $\sigma$, $t$ is from $\tau$, and the subsequences of moves of arena $B$ in $s$ and $t$ match. The result of combining those justified sequences is then a new justified sequence interleaving the moves from $s$ and $t$ of arenas $A$ and $C$, while hiding the intermediate moves from $B$.
 For instance, consider the previous example strategy $\llbracket \cdot \vdash 3 : nat \rrbracket = \{\varepsilon, *,  * \, 3 \}$ from arena $\mathbbm{1}$ to $Nat$, and a strategy from $Nat$ to $Nat$ given by $\{\varepsilon, 3, 3 \, 4\}$.
 We can compose the justified sequence $* \, 3$ from the first strategy with the justified sequence $3 \, 4$ from the second one.
