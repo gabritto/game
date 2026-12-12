@@ -621,8 +621,6 @@ $$
 
 where $\sem{\Gamma \vdash t_1 : \text{nat}} : \sem{\Gamma} \to Nat$ and $\sem{\Gamma \vdash t_2 : \text{nat}} : \sem{\Gamma} \to Nat$.
 
-TODO: example?
-
 ### Full interpretation
 
 Putting together all of the definitions, here's the complete interpretation of our language:
