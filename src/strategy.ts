@@ -119,7 +119,7 @@ function typeCheck(context: Context, term: Term): CheckResult {
     }
 }
 
-function typesAreEqual(t1: Type, t2: Type): CheckResult {
+export function typesAreEqual(t1: Type, t2: Type): CheckResult {
     if (t1.kind !== t2.kind) {
         return { kind: "error", message: `Expected type ${t1.kind}, got ${t2.kind}` };
     }
@@ -675,7 +675,7 @@ function strategyFromVariable(
     return copycatStrategy(contextArena, resultArena, bindingPath);
 }
 
-function copycatStrategy(
+export function copycatStrategy(
     contextArena: ArenaTree,
     resultArena: ArenaTree,
     bindingPath: ArenaPath = ["param"],
@@ -764,7 +764,7 @@ function cloneArenaTree(
 // Currying: lifts `bodyStrategy` on A x B -> C (or B -> C when `!hasOuterContext`)
 // to a curried strategy on A -> (B => C) (or 1 -> (B => C)), where:
 //   A = outer context, B = lambda parameter, C = body result.
-function curryStrategy(bodyStrategy: Strategy, hasOuterContext: boolean): Strategy {
+export function curryStrategy(bodyStrategy: Strategy, hasOuterContext: boolean): Strategy {
     // Translates arena paths from body arena (A x B -> C) to curried arena (A -> (B => C)):
     //   param.left...  (A) -> param...
     //   param.right... (B) -> result.param...  (or param... -> result.param... when closed)
@@ -1344,6 +1344,209 @@ export function pairStrategy(first: Strategy, second: Strategy): Strategy {
     };
 }
 
+export type DecomposedPairedSequence = {
+    leftSequence: Sequence;
+    leftToResultIndices: number[];
+    rightSequence: Sequence;
+    rightToResultIndices: number[];
+};
+
+// Projects a sequence of `pairStrategy(first, second)` back onto its constituent `first` (left)
+// and `second` (right) sequences, recording for every projected move the index at which it appears
+// in `pairedSequence`.
+export function decomposePairedSequence(
+    pairedSequence: Sequence,
+    first: Strategy,
+    second: Strategy,
+    pairedStrategy: Strategy,
+): DecomposedPairedSequence {
+    if (pairedSequence.length === 0) {
+        return {
+            leftSequence: [],
+            leftToResultIndices: [],
+            rightSequence: [],
+            rightToResultIndices: [],
+        };
+    }
+
+    const toFirstCtxNode = mapSameArenas(pairedStrategy.contextArena, first.contextArena);
+    const toSecondCtxNode = mapSameArenas(pairedStrategy.contextArena, second.contextArena);
+
+    const indexByPath = (root: ArenaTree): Map<string, ArenaTree> => {
+        const map = new Map<string, ArenaTree>();
+        const visit = (node: ArenaTree) => {
+            map.set(node.path.join("/"), node);
+            node.children?.forEach(visit);
+        };
+        visit(root);
+        return map;
+    };
+    const firstResultByPath = indexByPath(first.resultArena);
+    const secondResultByPath = indexByPath(second.resultArena);
+    const toFirstResultNode = new Map<ArenaTree, ArenaTree>();
+    const toSecondResultNode = new Map<ArenaTree, ArenaTree>();
+    const collectPairedResultNodes = (node: ArenaTree) => {
+        if (node.path[0] === "result" && node.path[1] === "left") {
+            const target = firstResultByPath.get(["result", ...node.path.slice(2)].join("/"));
+            if (!target) {
+                throw new Error(`No matching left result arena node for ${node.path.join(".")}.`);
+            }
+            toFirstResultNode.set(node, target);
+        } else if (node.path[0] === "result" && node.path[1] === "right") {
+            const target = secondResultByPath.get(["result", ...node.path.slice(2)].join("/"));
+            if (!target) {
+                throw new Error(`No matching right result arena node for ${node.path.join(".")}.`);
+            }
+            toSecondResultNode.set(node, target);
+        }
+        node.children?.forEach(collectPairedResultNodes);
+    };
+    pairedStrategy.resultArena.children?.forEach(collectPairedResultNodes);
+
+    const unmapCopyPath = (path: CopyPath, side: "left" | "right"): CopyPath => {
+        if ("left" in path) {
+            const left = unmapCopyPath(path.left, side);
+            return "right" in path ? { left, right: unmapCopyPath(path.right, side) } : { left };
+        }
+        if ("right" in path) {
+            return { right: unmapCopyPath(path.right, side) };
+        }
+        const last = path[path.length - 1];
+        if (last === "pleft" || last === "pright") {
+            const arenaPath = path.slice(0, -1) as ArenaPath;
+            return arenaPath[0] === "result" && arenaPath[1] === side
+                ? ["result", ...arenaPath.slice(2), last]
+                : path;
+        }
+        const arenaPath = path as ArenaPath;
+        return arenaPath[0] === "result" && arenaPath[1] === side
+            ? ["result", ...arenaPath.slice(2)]
+            : path;
+    };
+
+    const resultIdx = pairedSequence.findIndex(move => move.node === pairedStrategy.resultArena);
+    const preEnd = resultIdx >= 0 ? resultIdx : pairedSequence.length;
+
+    const firstPrefix: Sequence = [{ label: pairedSequence[0].label, node: first.contextArena }];
+    let splitIdx = preEnd;
+    for (let k = 1; k <= preEnd; k += 2) {
+        const resp = first.respond(firstPrefix);
+        if (!resp) {
+            splitIdx = preEnd;
+            break;
+        }
+        if (resp.node === first.resultArena) {
+            splitIdx = k;
+            break;
+        }
+        if (k + 1 >= preEnd) {
+            splitIdx = preEnd;
+            break;
+        }
+        const pMove = pairedSequence[k];
+        const oMove = pairedSequence[k + 1];
+        const firstPNode = toFirstCtxNode.get(pMove.node);
+        const firstONode = toFirstCtxNode.get(oMove.node);
+        if (!firstPNode || !firstONode) {
+            throw new Error(`Invalid paired play: Phase 1 move outside context arena C.`);
+        }
+        firstPrefix.push(
+            { label: pMove.label, node: firstPNode, back_edge: pMove.back_edge },
+            { label: oMove.label, node: firstONode, back_edge: oMove.back_edge },
+        );
+    }
+
+    const owner: ("left" | "right" | undefined)[] = new Array(pairedSequence.length);
+    for (let i = 1; i < splitIdx; i++) {
+        owner[i] = "left";
+    }
+    for (let i = splitIdx; i < preEnd; i++) {
+        owner[i] = "right";
+    }
+    if (resultIdx >= 0) {
+        for (let i = resultIdx + 1; i < pairedSequence.length; i++) {
+            const move = pairedSequence[i];
+            if (toFirstResultNode.has(move.node)) {
+                owner[i] = "left";
+            } else if (toSecondResultNode.has(move.node)) {
+                owner[i] = "right";
+            } else if (move.node.op === "opponent") {
+                owner[i] = move.back_edge === undefined ? undefined : owner[move.back_edge];
+            } else {
+                owner[i] = owner[i - 1];
+            }
+        }
+    }
+
+    const projectSide = (side: "left" | "right") => {
+        const sideStrategy = side === "left" ? first : second;
+        const sideCtxMap = side === "left" ? toFirstCtxNode : toSecondCtxNode;
+        const sideResMap = side === "left" ? toFirstResultNode : toSecondResultNode;
+        const sideSequence: Sequence = [];
+        const toResultIndices: number[] = [];
+        const resultToSideIdx = new Map<number, number>();
+
+        for (let i = 0; i < pairedSequence.length; i++) {
+            const isShared = i === 0 || i === resultIdx;
+            if (!isShared && owner[i] !== side) {
+                continue;
+            }
+            const move = pairedSequence[i];
+            const sideNode = i === 0
+                ? sideStrategy.contextArena
+                : i === resultIdx
+                    ? sideStrategy.resultArena
+                    : (sideCtxMap.get(move.node) ?? sideResMap.get(move.node));
+            if (!sideNode) {
+                throw new Error(`Could not project move ${i} (${move.node.path.join(".")}) onto ${side} strategy.`);
+            }
+
+            let sideLabel = move.label;
+            if (i === resultIdx) {
+                if (move.label.kind !== "pair") {
+                    throw new Error(`Expected pair label at paired result move index ${i}.`);
+                }
+                sideLabel = side === "left" ? move.label.left : move.label.right;
+            }
+
+            const sideBackEdge = move.back_edge === undefined
+                ? undefined
+                : resultToSideIdx.get(move.back_edge);
+
+            let sideCopyPath: CopyPath | undefined;
+            if (i === resultIdx) {
+                if (move.copyPath !== undefined) {
+                    sideCopyPath = side === "left"
+                        ? ("left" in move.copyPath ? move.copyPath.left : undefined)
+                        : ("right" in move.copyPath ? move.copyPath.right : undefined);
+                }
+            } else if (move.copyPath !== undefined) {
+                sideCopyPath = unmapCopyPath(move.copyPath, side);
+            }
+
+            resultToSideIdx.set(i, sideSequence.length);
+            toResultIndices.push(i);
+            sideSequence.push({
+                label: sideLabel,
+                node: sideNode,
+                ...(sideBackEdge === undefined ? {} : { back_edge: sideBackEdge }),
+                ...(sideCopyPath === undefined ? {} : { copyPath: sideCopyPath }),
+            });
+        }
+
+        return { sequence: sideSequence, toResultIndices };
+    };
+
+    const left = projectSide("left");
+    const right = projectSide("right");
+    return {
+        leftSequence: left.sequence,
+        leftToResultIndices: left.toResultIndices,
+        rightSequence: right.sequence,
+        rightToResultIndices: right.toResultIndices,
+    };
+}
+
 // Builds the CBV evaluation strategy on (A => B) x A -> B from the argument and result types.
 export function evalStrategyFromTypes(argumentType: Type, resultType: Type): Strategy {
     const contextType: Type = {
@@ -1762,6 +1965,217 @@ export function composeStrategy(first: Strategy, second: Strategy): Strategy {
                 }
             }
         },
+    };
+}
+
+export type DecomposedComposedSequence = {
+    interactionLength: number;
+    firstSequence: Sequence;
+    firstToInteractionIndices: number[];
+    secondSequence: Sequence;
+    secondToInteractionIndices: number[];
+    resultToInteractionIndices: number[];
+};
+
+// Replays an even-length sequence of `composeStrategy(first, second)` through the parallel
+// interaction across the hidden intermediate arena B, returning the matched `first` (A -> B)
+// and `second` (B -> C) sequences after forwarding labels across B, together with
+// the shared interaction-timeline step index for every move in `first`, `second`, and `composedSequence`.
+export function decomposeComposedSequence(
+    composedSequence: Sequence,
+    first: Strategy,
+    second: Strategy,
+    composedStrategy: Strategy,
+): DecomposedComposedSequence {
+    if (composedSequence.length === 0) {
+        return {
+            interactionLength: 0,
+            firstSequence: [],
+            firstToInteractionIndices: [],
+            secondSequence: [],
+            secondToInteractionIndices: [],
+            resultToInteractionIndices: [],
+        };
+    }
+    if (composedSequence.length % 2 !== 0) {
+        throw new Error(`Expected an even-length composed sequence, got length ${composedSequence.length}.`);
+    }
+
+    const toFirstA = mapSameArenas(composedStrategy.contextArena, first.contextArena);
+    const fromFirstA = mapSameArenas(first.contextArena, composedStrategy.contextArena);
+    const toSecondC = mapSameArenas(composedStrategy.resultArena, second.resultArena);
+    const fromSecondC = mapSameArenas(second.resultArena, composedStrategy.resultArena);
+
+    const bMirror = new Map<ArenaTree, ArenaTree>();
+    mapCopycatNodes(first.resultArena, ["result"], second.contextArena, ["param"], bMirror, true);
+
+    const firstPlay: Sequence = [{ label: composedSequence[0].label, node: first.contextArena }];
+    const secondPlay: Sequence = [];
+
+    const firstToInteractionIndices: number[] = [0];
+    const secondToInteractionIndices: number[] = [];
+    const resultToInteractionIndices: number[] = [0];
+
+    const firstIdxToExtIdx = new Map<number, number>([[0, 0]]);
+    const extIdxToFirstIdx = new Map<number, number>([[0, 0]]);
+    const secondIdxToExtIdx = new Map<number, number>();
+    const extIdxToSecondIdx = new Map<number, number>();
+    const firstIdxToSecondIdx = new Map<number, number>();
+    const secondIdxToFirstIdx = new Map<number, number>();
+
+    let interactionStep = 1;
+    let nextExtIdx = 1;
+    let turn: "first" | "second" = "first";
+
+    const feedExternalOpponentMove = (oExtIdx: number): "first" | "second" => {
+        const oMove = composedSequence[oExtIdx];
+        if (oMove.back_edge === undefined) {
+            throw new Error(`Invalid composed sequence: opponent move at index ${oExtIdx} (${oMove.node.path.join(".")}) has no back_edge.`);
+        }
+        const step = interactionStep++;
+        resultToInteractionIndices.push(step);
+
+        const firstONode = toFirstA.get(oMove.node);
+        if (firstONode) {
+            const firstBackEdge = extIdxToFirstIdx.get(oMove.back_edge);
+            if (firstBackEdge === undefined) {
+                throw new Error(`Invalid composed sequence: A-move at index ${oExtIdx} justifies index ${oMove.back_edge} outside A.`);
+            }
+            const firstIdx = firstPlay.length;
+            firstPlay.push({ label: oMove.label, node: firstONode, back_edge: firstBackEdge });
+            firstToInteractionIndices.push(step);
+            firstIdxToExtIdx.set(firstIdx, oExtIdx);
+            extIdxToFirstIdx.set(oExtIdx, firstIdx);
+            return "first";
+        }
+        const secondONode = toSecondC.get(oMove.node);
+        if (secondONode) {
+            const secondBackEdge = extIdxToSecondIdx.get(oMove.back_edge);
+            if (secondBackEdge === undefined) {
+                throw new Error(`Invalid composed sequence: C-move at index ${oExtIdx} justifies index ${oMove.back_edge} outside C.`);
+            }
+            const secondIdx = secondPlay.length;
+            secondPlay.push({ label: oMove.label, node: secondONode, back_edge: secondBackEdge });
+            secondToInteractionIndices.push(step);
+            secondIdxToExtIdx.set(secondIdx, oExtIdx);
+            extIdxToSecondIdx.set(oExtIdx, secondIdx);
+            return "second";
+        }
+        throw new Error(`Invalid composed sequence: opponent move at index ${oExtIdx} (${oMove.node.path.join(".")}) belongs to neither A nor C.`);
+    };
+
+    while (true) {
+        if (turn === "first") {
+            const resp = first.respond(firstPlay);
+            if (!resp) {
+                throw new Error(`First strategy stopped responding while decomposing composed sequence before index ${nextExtIdx}.`);
+            }
+
+            const extANode = fromFirstA.get(resp.node);
+            if (extANode) {
+                const step = interactionStep++;
+                const firstIdx = firstPlay.length;
+                firstPlay.push(resp);
+                firstToInteractionIndices.push(step);
+                resultToInteractionIndices.push(step);
+                firstIdxToExtIdx.set(firstIdx, nextExtIdx);
+                extIdxToFirstIdx.set(nextExtIdx, firstIdx);
+
+                if (nextExtIdx + 1 >= composedSequence.length) {
+                    break;
+                }
+                turn = feedExternalOpponentMove(nextExtIdx + 1);
+                nextExtIdx += 2;
+                continue;
+            }
+
+            const secondBNode = bMirror.get(resp.node);
+            if (!secondBNode) {
+                throw new Error(`First strategy returned node ${resp.node.path.join(".")} outside both A and B.`);
+            }
+            let secondBackEdge: number | undefined;
+            if (resp.node === first.resultArena) {
+                secondBackEdge = undefined;
+            } else {
+                if (resp.back_edge === undefined) {
+                    throw new Error(`First strategy returned non-initial B-move ${resp.node.path.join(".")} with no back_edge.`);
+                }
+                secondBackEdge = firstIdxToSecondIdx.get(resp.back_edge);
+                if (secondBackEdge === undefined) {
+                    throw new Error(`First strategy returned B-move ${resp.node.path.join(".")} justifying non-B index ${resp.back_edge}.`);
+                }
+            }
+
+            const step = interactionStep++;
+            const firstIdx = firstPlay.length;
+            const secondIdx = secondPlay.length;
+            firstPlay.push(resp);
+            secondPlay.push({
+                label: resp.label,
+                node: secondBNode,
+                ...(secondBackEdge === undefined ? {} : { back_edge: secondBackEdge }),
+            });
+            firstToInteractionIndices.push(step);
+            secondToInteractionIndices.push(step);
+            firstIdxToSecondIdx.set(firstIdx, secondIdx);
+            secondIdxToFirstIdx.set(secondIdx, firstIdx);
+            turn = "second";
+        } else {
+            const resp = second.respond(secondPlay);
+            if (!resp) {
+                throw new Error(`Second strategy stopped responding while decomposing composed sequence before index ${nextExtIdx}.`);
+            }
+
+            const extCNode = fromSecondC.get(resp.node);
+            if (extCNode) {
+                const step = interactionStep++;
+                const secondIdx = secondPlay.length;
+                secondPlay.push(resp);
+                secondToInteractionIndices.push(step);
+                resultToInteractionIndices.push(step);
+                secondIdxToExtIdx.set(secondIdx, nextExtIdx);
+                extIdxToSecondIdx.set(nextExtIdx, secondIdx);
+
+                if (nextExtIdx + 1 >= composedSequence.length) {
+                    break;
+                }
+                turn = feedExternalOpponentMove(nextExtIdx + 1);
+                nextExtIdx += 2;
+                continue;
+            }
+
+            const firstBNode = bMirror.get(resp.node);
+            if (!firstBNode) {
+                throw new Error(`Second strategy returned node ${resp.node.path.join(".")} outside both B and C.`);
+            }
+            if (resp.back_edge === undefined) {
+                throw new Error(`Second strategy returned B-move ${resp.node.path.join(".")} with no back_edge.`);
+            }
+            const firstBackEdge = secondIdxToFirstIdx.get(resp.back_edge);
+            if (firstBackEdge === undefined) {
+                throw new Error(`Second strategy returned B-move ${resp.node.path.join(".")} justifying non-B index ${resp.back_edge}.`);
+            }
+
+            const step = interactionStep++;
+            const secondIdx = secondPlay.length;
+            const firstIdx = firstPlay.length;
+            secondPlay.push(resp);
+            firstPlay.push({ label: resp.label, node: firstBNode, back_edge: firstBackEdge });
+            secondToInteractionIndices.push(step);
+            firstToInteractionIndices.push(step);
+            firstIdxToSecondIdx.set(firstIdx, secondIdx);
+            secondIdxToFirstIdx.set(secondIdx, firstIdx);
+            turn = "first";
+        }
+    }
+
+    return {
+        interactionLength: interactionStep,
+        firstSequence: firstPlay,
+        firstToInteractionIndices,
+        secondSequence: secondPlay,
+        secondToInteractionIndices,
+        resultToInteractionIndices,
     };
 }
 
@@ -2308,6 +2722,13 @@ export type RoutedStrategyEdge = RoutedEdgeGeometry & {
     kind: "back" | "forward";
 };
 
+export type StrategyPanelRowAlignment = {
+    // Target panel-relative `y` coordinate for each played move `sequenceIndex` (0 .. sequence.length - 1).
+    playedNodeYs: readonly number[];
+    // Shared panel-relative row `y` coordinates from the aligned reference panel, for consistent row dividers.
+    sharedRowYs?: readonly number[];
+};
+
 export type StrategyPanelLayout = {
     nodes: PositionedStrategyNode[];
     regions: PositionedStrategyRegion[];
@@ -2366,6 +2787,7 @@ function routeStrategyEdge(
 export function layoutStrategySequenceTrees(
     entry: StrategySequenceTrees,
     paths: ArenaPathIndex,
+    rowAlignment?: StrategyPanelRowAlignment,
 ): StrategyPanelLayout {
     const {
         regionPadding,
@@ -2582,6 +3004,11 @@ export function layoutStrategySequenceTrees(
             }
         }
 
+        const targetY = rowAlignment?.playedNodeYs[seqIdx];
+        if (targetY !== undefined) {
+            y = Math.max(y, targetY);
+        }
+
         node.y = y;
         placedNodes.push(node);
     }
@@ -2685,7 +3112,14 @@ export function layoutStrategySequenceTrees(
     const maxY = d3.max(nodes, node => node.y + bottomExtent(node.data)) ?? regionPadding;
 
     // Place a horizontal separator centered in the gap between every pair of consecutive rows.
-    const rowYs = [...new Set(nodes.map(node => node.y))].sort((a, b) => a - b);
+    const localRowYs = [...new Set(nodes.map(node => node.y))];
+    const maxLocalRowY = localRowYs.length > 0 ? Math.max(...localRowYs) : 0;
+    const rowYs = rowAlignment?.sharedRowYs
+        ? [...new Set([
+            ...localRowYs,
+            ...rowAlignment.sharedRowYs.filter(y => y <= maxLocalRowY + 0.5),
+        ])].sort((a, b) => a - b)
+        : localRowYs.sort((a, b) => a - b);
     const rowDividerYs: number[] = [];
     for (let i = 0; i < rowYs.length - 1; i++) {
         rowDividerYs.push((rowYs[i] + rowYs[i + 1] + 1 - regionTopPeak) / 2);
@@ -2745,10 +3179,15 @@ export type StrategyLayout = {
 export function layoutStrategyTrees(
     sequenceTrees: readonly StrategySequenceTrees[],
     paths: ArenaPathIndex,
+    showLegend = true,
+    panelTopYs?: readonly number[],
+    graphRowOffset = 0,
+    panelRowAlignments?: readonly StrategyPanelRowAlignment[],
 ): StrategyLayout {
     const {
         regionPadding,
         regionTopPeak,
+        orderStep,
         margin,
         sequenceGap,
         headerBoxHeight,
@@ -2763,8 +3202,11 @@ export function layoutStrategyTrees(
     const titleBottomGap = 4;
     const sectionGap = 8;
     const graphTitleGap = 6;
+    const graphOffsetY = graphRowOffset * orderStep;
 
-    const rawPanels = sequenceTrees.map(entry => layoutStrategySequenceTrees(entry, paths));
+    const rawPanels = sequenceTrees.map((entry, idx) =>
+        layoutStrategySequenceTrees(entry, paths, panelRowAlignments?.[idx]),
+    );
     const sharedMinX = rawPanels.length > 0 ? Math.min(...rawPanels.map(panel => panel.minX)) : 0;
     const dx = margin - sharedMinX;
 
@@ -2788,15 +3230,18 @@ export function layoutStrategyTrees(
         if (i > 0) {
             cursorY += sequenceGap;
         }
+        if (panelTopYs && panelTopYs[i] !== undefined) {
+            cursorY = Math.max(cursorY, panelTopYs[i]);
+        }
         const panel = rawPanels[i];
         const headerY = cursorY + headerBoxHeight / 2;
         let topOffset: number;
         if (i === 0 && hasHeader) {
             const seqTitleTop = cursorY + headerBoxHeight + sectionGap;
             strategySequencesTitleY = seqTitleTop + titleHeight / 2;
-            topOffset = seqTitleTop + titleHeight + graphTitleGap + regionPadding + regionTopPeak;
+            topOffset = seqTitleTop + titleHeight + graphTitleGap + regionPadding + regionTopPeak + graphOffsetY;
         } else {
-            topOffset = cursorY + headerBoxHeight + headerGap + regionPadding + regionTopPeak;
+            topOffset = cursorY + headerBoxHeight + headerGap + regionPadding + regionTopPeak + graphOffsetY;
         }
 
         const panelHeaderTokens: PositionedHeaderToken[] = panel.headerTokens.map(token => ({
@@ -2878,8 +3323,8 @@ export function layoutStrategyTrees(
         typeColon = { x: (headerMinX + headerMaxX) / 2, y: colonY };
     }
 
-    const width = Math.max(legendWidth + margin * 2, maxRight + margin);
-    const height = Math.max(160, cursorY + margin) + legendHeight;
+    const width = Math.max(showLegend ? legendWidth + margin * 2 : margin * 2, maxRight + margin);
+    const height = Math.max(160, cursorY + margin) + (showLegend ? legendHeight : 0);
 
     return {
         panels,
@@ -2897,13 +3342,44 @@ export function layoutStrategyTrees(
     };
 }
 
+export function computeAlignedPanelTopYs(layouts: readonly StrategyLayout[]): number[] {
+    const maxPanels = layouts.reduce((max, layout) => Math.max(max, layout.panels.length), 0);
+    if (maxPanels === 0) return [];
+
+    const topYs: number[] = [];
+    for (let i = 0; i < maxPanels; i++) {
+        if (i === 0) {
+            let firstTop = 0;
+            for (const layout of layouts) {
+                const panel = layout.panels[0];
+                if (panel) firstTop = Math.max(firstTop, panel.topY);
+            }
+            topYs.push(firstTop);
+        } else {
+            let prevMaxHeight = 0;
+            for (const layout of layouts) {
+                const prevPanel = layout.panels[i - 1];
+                if (prevPanel) {
+                    prevMaxHeight = Math.max(prevMaxHeight, prevPanel.bottomY - prevPanel.topY);
+                }
+            }
+            topYs.push(topYs[i - 1] + prevMaxHeight + visConfig.sequenceGap);
+        }
+    }
+    return topYs;
+}
+
 let nextStrategyVisualizationId = 1;
 
-export function visStrategy(typedTerm: TypedTerm, paths?: ArenaPathIndex) {
+export function visStrategy(
+    typedTerm: TypedTerm,
+    paths?: ArenaPathIndex,
+    panelTopYs?: readonly number[],
+) {
     const [from, to] = arenaStrings(typedTerm);
     const resolvedPaths = paths ?? indexArenaStringPaths([...from, ...to]);
     const sequenceTrees = strategyTreesFromTerm(typedTerm);
-    return visStrategyTrees(sequenceTrees, resolvedPaths, "Strategy sequences");
+    return visStrategyTrees(sequenceTrees, resolvedPaths, "Strategy sequences", true, panelTopYs);
 }
 
 export function visEvalStrategy(argumentType: Type, resultType: Type, paths?: ArenaPathIndex) {
@@ -2917,6 +3393,10 @@ export function visStrategyTrees(
     sequenceTrees: readonly StrategySequenceTrees[],
     paths: ArenaPathIndex,
     ariaLabel = "Strategy sequences",
+    showLegend = true,
+    panelTopYs?: readonly number[],
+    graphRowOffset = 0,
+    panelRowAlignments?: readonly StrategyPanelRowAlignment[],
 ) {
     const {
         fontSize,
@@ -2950,7 +3430,7 @@ export function visStrategyTrees(
         unplayedEdges: allUnplayedEdges,
         width,
         height,
-    } = layoutStrategyTrees(sequenceTrees, paths);
+    } = layoutStrategyTrees(sequenceTrees, paths, showLegend, panelTopYs, graphRowOffset, panelRowAlignments);
 
     const nodeDisplayVarMaps = new Map<PositionedStrategyNode, Map<VarIndex, number>>();
     const nodePanelIndices = new Map<PositionedStrategyNode, number>();
@@ -3160,75 +3640,77 @@ export function visStrategyTrees(
     bindLinkedVarHighlights(svg);
 
     // == Legend ==
-    const legend = svg.append("g")
-        .attr("class", "arena-legend")
-        .attr("transform", `translate(${margin},${height - legendHeight + 16})`)
-        .attr("font-family", fontFamily)
-        .attr("font-size", legendFontSize);
+    if (showLegend) {
+        const legend = svg.append("g")
+            .attr("class", "arena-legend")
+            .attr("transform", `translate(${margin},${height - legendHeight + 16})`)
+            .attr("font-family", fontFamily)
+            .attr("font-size", legendFontSize);
 
-    legend.append("rect")
-        .attr("x", 0)
-        .attr("y", -5)
-        .attr("width", 10)
-        .attr("height", 10);
-    legend.append("circle")
-        .attr("cx", 103)
-        .attr("r", 5);
-    for (const radius of [6, 3]) {
-        legend.append("circle")
-            .attr("cx", 196)
-            .attr("r", radius);
         legend.append("rect")
-            .attr("x", 216 - radius)
-            .attr("y", -radius)
-            .attr("width", radius * 2)
-            .attr("height", radius * 2);
+            .attr("x", 0)
+            .attr("y", -5)
+            .attr("width", 10)
+            .attr("height", 10);
+        legend.append("circle")
+            .attr("cx", 103)
+            .attr("r", 5);
+        for (const radius of [6, 3]) {
+            legend.append("circle")
+                .attr("cx", 196)
+                .attr("r", radius);
+            legend.append("rect")
+                .attr("x", 216 - radius)
+                .attr("y", -radius)
+                .attr("width", radius * 2)
+                .attr("height", radius * 2);
+        }
+        legend.selectAll("rect, circle")
+            .attr("fill", "none")
+            .attr("stroke", "#555")
+            .attr("stroke-width", 2);
+        legend.selectAll("text")
+            .data([
+                { x: 16, label: "Questions" },
+                { x: 114, label: "Answers" },
+                { x: 230, label: "Aggregate" },
+            ])
+            .join("text")
+            .attr("x", entry => entry.x)
+            .attr("dominant-baseline", "middle")
+            .text(entry => entry.label);
+
+        const playerLegend = legend.selectAll("g.player-key")
+            .data<ArenaTree["op"]>(["proponent", "opponent"])
+            .join("g")
+            .attr("class", "player-key")
+            .attr("transform", (_, index) => `translate(${index * 98},22)`);
+        playerLegend.append("circle")
+            .attr("cx", 5)
+            .attr("r", 5)
+            .attr("fill", "none")
+            .attr("stroke", player => playerColors[player])
+            .attr("stroke-width", 2);
+        playerLegend.append("text")
+            .attr("x", 16)
+            .attr("dominant-baseline", "middle")
+            .text(player => player === "proponent" ? "Proponent" : "Opponent");
+
+        const unplayedLegend = legend.append("g")
+            .attr("class", "unplayed-key")
+            .attr("transform", "translate(196,22)");
+        unplayedLegend.append("circle")
+            .attr("cx", 5)
+            .attr("r", 3.5)
+            .attr("fill", "none")
+            .attr("stroke", "#555")
+            .attr("stroke-width", 2)
+            .attr("opacity", unplayedOpacity);
+        unplayedLegend.append("text")
+            .attr("x", 16)
+            .attr("dominant-baseline", "middle")
+            .text("Unplayed");
     }
-    legend.selectAll("rect, circle")
-        .attr("fill", "none")
-        .attr("stroke", "#555")
-        .attr("stroke-width", 2);
-    legend.selectAll("text")
-        .data([
-            { x: 16, label: "Questions" },
-            { x: 114, label: "Answers" },
-            { x: 230, label: "Aggregate" },
-        ])
-        .join("text")
-        .attr("x", entry => entry.x)
-        .attr("dominant-baseline", "middle")
-        .text(entry => entry.label);
-
-    const playerLegend = legend.selectAll("g.player-key")
-        .data<ArenaTree["op"]>(["proponent", "opponent"])
-        .join("g")
-        .attr("class", "player-key")
-        .attr("transform", (_, index) => `translate(${index * 98},22)`);
-    playerLegend.append("circle")
-        .attr("cx", 5)
-        .attr("r", 5)
-        .attr("fill", "none")
-        .attr("stroke", player => playerColors[player])
-        .attr("stroke-width", 2);
-    playerLegend.append("text")
-        .attr("x", 16)
-        .attr("dominant-baseline", "middle")
-        .text(player => player === "proponent" ? "Proponent" : "Opponent");
-
-    const unplayedLegend = legend.append("g")
-        .attr("class", "unplayed-key")
-        .attr("transform", "translate(196,22)");
-    unplayedLegend.append("circle")
-        .attr("cx", 5)
-        .attr("r", 3.5)
-        .attr("fill", "none")
-        .attr("stroke", "#555")
-        .attr("stroke-width", 2)
-        .attr("opacity", unplayedOpacity);
-    unplayedLegend.append("text")
-        .attr("x", 16)
-        .attr("dominant-baseline", "middle")
-        .text("Unplayed");
 
     return svg.node()!;
 }

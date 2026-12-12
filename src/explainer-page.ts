@@ -1,7 +1,12 @@
 import "katex/dist/katex.min.css";
 import explainerHtml from "./explainer.md";
 import { visArrowConstruction, visTensorConstruction } from "./explainer-figures.js";
-import { mountArenaVisualizer, mountEvalStrategyVisualizer, mountStrategyVisualizer } from "./visualizer-widgets.js";
+import {
+    mountArenaVisualizer,
+    mountEvalStrategyVisualizer,
+    mountOperatorVisualizer,
+    mountStrategyVisualizer,
+} from "./visualizer-widgets.js";
 
 const container = document.getElementById("explainer");
 if (!container) {
@@ -36,6 +41,25 @@ for (const host of container.querySelectorAll<HTMLElement>("[data-strategy]")) {
         mountEvalStrategyVisualizer(host, source);
     } else {
         mountStrategyVisualizer(host, source);
+    }
+}
+
+for (const host of container.querySelectorAll<HTMLElement>("[data-operator]")) {
+    const operator = host.dataset.operator;
+    if (operator === "curry" && host.dataset.input) {
+        mountOperatorVisualizer(host, { operator: "curry", input: host.dataset.input });
+    } else if (operator === "pair" && host.dataset.left && host.dataset.right) {
+        mountOperatorVisualizer(host, {
+            operator: "pair",
+            left: host.dataset.left,
+            right: host.dataset.right,
+        });
+    } else if (operator === "compose" && host.dataset.first && host.dataset.second) {
+        mountOperatorVisualizer(host, {
+            operator: "compose",
+            first: host.dataset.first,
+            second: host.dataset.second,
+        });
     }
 }
 

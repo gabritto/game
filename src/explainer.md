@@ -437,6 +437,10 @@ Given arenas $C, A, B$ and a strategy $\sigma : C \otimes A \to B$, we define $p
 
 [^multi-call]: If Opponent calls the function more than once (by playing additional initial moves of $A$ justified by $*$), $p\lambda(\sigma)$ runs an independent copy of $\sigma$ for each call, sharing $m_C$.
 
+For instance, we can visualize currying applied to $\sem{x : nat, y : nat \vdash x + y : nat}$ like this:
+
+<div data-operator="curry" data-input="x: nat, y: nat |- x + y"></div>
+
 With the currying operator defined, we interpret abstraction as:
 
 $$
@@ -529,8 +533,9 @@ One essential thing to note here is that $\sigma$ plays moves from $B$, but $\ta
 That means if the context plays some move $m_B$ in $\sigma$, then that same move is played by the *term* in $\tau$, and vice-versa.
 And because strategies are meant to capture only externally observable interactions between context and term, we hide the internal $B$ moves that were used to synchronize the $\sigma$ and $\tau$ interactions.
 
+For instance, we can visualize composing $\sem{\cdot \vdash \lambda x : nat.\, x : nat \to nat}$ with $\sem{f : nat \to nat \vdash f\, 0 : nat}$ like this:
 
-TODO: interactive view of composition
+<div data-operator="compose" data-first="|- \x: nat. x" data-second="f: nat -> nat |- f 0"></div>
 
 This definition of composition captures precisely our previous idea of matching intermediary moves of two sequences or strategies, and hiding those moves.
 Now we need to define two other parts.
@@ -554,7 +559,9 @@ Given strategies $\sigma : C \to A$ and $\tau : C \to B$, we define $\lpair{\sig
 [^pairing-totality]: Even though our language doesn't have divergence, we can think of a strategy that doesn't respond with an initial move on its result arena as modeling divergence. As a consequence, this rule means if either $\sigma$ or $\tau$ diverges, then their pairing diverges too, which is consistent with call-by-value evaluation.
 [^pairing-pointers]: In the last clause, moves justified by $m_A$ in $\sigma$ or by $m_B$ in $\tau$ are justified by $\braket{m_A, m_B}$ in $\lpair{\sigma}{\tau}$.
 
-TODO: interactive vis for pairing
+For instance, we can visualize pairing $\sem{\cdot \vdash \lambda x : nat.\, x : nat \to nat}$ and $\sem{\cdot \vdash 0 : nat}$ like this:
+
+<div data-operator="pair" data-left="|- \x: nat. x" data-right="|- 0"></div>
 
 Now all that's left to define is a strategy, which we'll call **eval**, that has the behavior of matching argument moves given function and argument strategies:
 

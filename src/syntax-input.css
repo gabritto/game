@@ -119,3 +119,183 @@
 .label-var-linked-node {
     cursor: pointer;
 }
+
+/* === Embedded strategy operator visualizers === */
+
+.operator-form {
+    gap: 10px;
+}
+
+.operator-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+    align-items: flex-end;
+}
+
+.arg-field-group {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 260px;
+    min-width: 220px;
+}
+
+.arg-field-group > .syntax-field {
+    flex: 0 0 auto;
+}
+
+.operator-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.embedded-operator .operator-actions > button {
+    min-height: 40px;
+    padding: 6px 14px;
+}
+
+.operator-output {
+    margin-top: 14px;
+    overflow-x: auto;
+}
+
+.strategy-compare {
+    display: grid;
+    width: max-content;
+    grid-template-columns: max-content 64px max-content;
+    grid-template-rows: auto auto auto;
+    column-gap: 0;
+    row-gap: 0;
+    align-items: start;
+}
+
+.strategy-compare-three {
+    grid-template-columns: max-content 32px max-content 64px max-content;
+}
+
+.strategy-col-left {
+    grid-column: 1;
+}
+
+.strategy-col-mid {
+    grid-column: 3;
+}
+
+.strategy-col-right {
+    grid-column: 3;
+}
+
+.strategy-compare-three > .strategy-col-right {
+    grid-column: 5;
+}
+
+.strategy-compare-input-sep {
+    grid-column: 2;
+    grid-row: 1 / 4;
+    align-self: stretch;
+    position: relative;
+    pointer-events: none;
+}
+
+.strategy-compare-input-sep::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 0;
+    border-left: 1px dashed #e2e2e2;
+    transform: translateX(-0.5px);
+}
+
+.strategy-pane-header {
+    grid-row: 1;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-bottom: 8px;
+}
+
+.strategy-pane-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: bold;
+    line-height: 1.2;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #000;
+}
+
+.strategy-syntax-cell {
+    grid-row: 2;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 2px;
+    padding-bottom: 2px;
+}
+
+.strategy-syntax-cell > .vis-title {
+    margin-bottom: 0;
+}
+
+.strategy-body-cell {
+    grid-row: 3;
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+}
+
+.strategy-compare-divider {
+    grid-column: 2;
+    grid-row: 1 / 4;
+    align-self: stretch;
+    position: relative;
+    pointer-events: none;
+}
+
+.strategy-compare-three > .strategy-compare-divider {
+    grid-column: 4;
+}
+
+.strategy-compare-divider::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    transform: translateX(-0.5px);
+    background-color: #d8d8d8;
+}
+
+.strategy-compare-arrow {
+    grid-column: 2;
+    grid-row: 3;
+    align-self: stretch;
+    position: relative;
+    z-index: 1;
+    pointer-events: none;
+}
+
+.strategy-compare-three > .strategy-compare-arrow {
+    grid-column: 4;
+}
+
+.strategy-compare-arrow-badge {
+    position: absolute;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 2px;
+    background-color: #fff;
+}
+
+.strategy-compare-arrow-badge > svg {
+    display: block;
+}

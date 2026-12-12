@@ -24,7 +24,8 @@
                 margin-bottom: 24px;
             }
 
-            main {
+            main > h1,
+            #explainer > :not(.embedded-operator) {
                 max-width: 72ch;
             }
 
@@ -112,6 +113,14 @@
             .embedded-vis {
                 margin: 16px 0;
                 overflow-x: auto;
+            }
+
+            .embedded-operator {
+                overflow-x: visible;
+            }
+
+            .embedded-operator > .operator-form {
+                max-width: 72ch;
             }
 
             .embedded-vis > svg {
