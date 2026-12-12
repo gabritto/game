@@ -16,6 +16,11 @@ import {
     applyCompositionOperator,
     applyCurryOperator,
     applyLeftPairingOperator,
+    buildEvalBuiltIn,
+    buildPlusBuiltIn,
+    buildProjectionBuiltIn,
+    type ExplorerEvaluation,
+    type ExplorerModeId,
     type FormulaSegment,
     type OperatorEvaluation,
 } from "./strategy-operators.js";
@@ -348,7 +353,11 @@ function renderFormulaSegments(segments: readonly FormulaSegment[]): DocumentFra
     return fragment;
 }
 
-function renderOperatorEvaluation(evaluation: OperatorEvaluation): HTMLElement {
+function renderOperatorEvaluation(
+    evaluation: OperatorEvaluation,
+    options: { headingTag?: "h2" | "div"; resultSyntaxId?: string } = {},
+): HTMLElement {
+    const headingTag = options.headingTag ?? "div";
     const isSideBySidePair = evaluation.inputLayout === "side-by-side" && evaluation.inputs.length === 2;
     const compare = document.createElement("div");
     compare.className = isSideBySidePair ? "strategy-compare strategy-compare-three" : "strategy-compare";
@@ -391,7 +400,7 @@ function renderOperatorEvaluation(evaluation: OperatorEvaluation): HTMLElement {
     const buildPaneHeader = (colClass: string, text: string) => {
         const header = document.createElement("div");
         header.className = `${colClass} strategy-pane-header`;
-        const title = document.createElement("div");
+        const title = document.createElement(headingTag);
         title.className = "strategy-pane-title";
         title.textContent = text;
         header.append(title);
@@ -402,6 +411,7 @@ function renderOperatorEvaluation(evaluation: OperatorEvaluation): HTMLElement {
         colClass: string,
         syntaxSegments: readonly FormulaSegment[],
         maxWidthPx?: number,
+        id?: string,
     ) => {
         const cell = document.createElement("div");
         cell.className = `${colClass} strategy-syntax-cell`;
@@ -412,6 +422,7 @@ function renderOperatorEvaluation(evaluation: OperatorEvaluation): HTMLElement {
 
         const syntax = document.createElement("p");
         syntax.className = "syntax-output";
+        if (id) syntax.id = id;
         if (maxWidthPx !== undefined) {
             syntax.style.maxWidth = `${maxWidthPx}px`;
         }
@@ -526,7 +537,12 @@ function renderOperatorEvaluation(evaluation: OperatorEvaluation): HTMLElement {
             buildPaneHeader("strategy-col-right", evaluation.result.paneTitle ?? "Result strategy"),
             buildSyntaxCell("strategy-col-left", leftInput.syntax, Math.max(Math.ceil(leftLayout.width), 360)),
             buildSyntaxCell("strategy-col-mid", rightInput.syntax, Math.max(Math.ceil(rightLayout.width), 360)),
-            buildSyntaxCell("strategy-col-right", evaluation.result.syntax, Math.max(Math.ceil(resultLayout.width), 400)),
+            buildSyntaxCell(
+                "strategy-col-right",
+                evaluation.result.syntax,
+                Math.max(Math.ceil(resultLayout.width), 400),
+                options.resultSyntaxId,
+            ),
             leftBodyCell,
             midBodyCell,
             rightBodyCell,
@@ -537,7 +553,7 @@ function renderOperatorEvaluation(evaluation: OperatorEvaluation): HTMLElement {
         return compare;
     }
 
-    const [firstInput] = evaluation.inputs;
+    const [firstInput, ...restInputs] = evaluation.inputs;
     const firstInputRowOffset = firstInput.graphRowOffset ?? 0;
     const resultRowOffset = evaluation.result.graphRowOffset ?? 0;
     const firstInputLayout = layoutStrategyTrees(
@@ -584,6 +600,43 @@ function renderOperatorEvaluation(evaluation: OperatorEvaluation): HTMLElement {
     );
     leftBodyCell.append(firstSequences);
 
+    if (restInputs.length > 0) {
+        const extraContainer = document.createElement("div");
+        extraContainer.className = "operator-extra-inputs";
+
+        for (const item of restInputs) {
+            const itemEl = document.createElement("div");
+            itemEl.className = "operator-extra-item";
+
+            const itemSyntaxTitle = document.createElement("div");
+            itemSyntaxTitle.className = "vis-title";
+            itemSyntaxTitle.textContent = "Strategy syntax";
+
+            const itemSyntax = document.createElement("p");
+            itemSyntax.className = "syntax-output";
+            itemSyntax.append(renderFormulaSegments(item.syntax));
+
+            const itemSequences = document.createElement("div");
+            itemSequences.className = "strategy-sequences";
+            itemSequences.append(
+                visStrategyTrees(
+                    item.sequenceTrees,
+                    item.paths,
+                    item.ariaLabel,
+                    false,
+                    undefined,
+                    item.graphRowOffset ?? 0,
+                    item.panelRowAlignments,
+                ),
+            );
+
+            itemEl.append(itemSyntaxTitle, itemSyntax, itemSequences);
+            extraContainer.append(itemEl);
+        }
+
+        leftBodyCell.append(extraContainer);
+    }
+
     const rightBodyCell = document.createElement("div");
     rightBodyCell.className = "strategy-col-right strategy-body-cell";
     const resultSequences = document.createElement("div");
@@ -602,10 +655,18 @@ function renderOperatorEvaluation(evaluation: OperatorEvaluation): HTMLElement {
     rightBodyCell.append(resultSequences);
 
     compare.append(
-        buildPaneHeader("strategy-col-left", firstInput.paneTitle ?? "Input strategy"),
+        buildPaneHeader(
+            "strategy-col-left",
+            firstInput.paneTitle ?? (evaluation.inputs.length > 1 ? "Input strategies" : "Input strategy"),
+        ),
         buildPaneHeader("strategy-col-right", evaluation.result.paneTitle ?? "Result strategy"),
         buildSyntaxCell("strategy-col-left", firstInput.syntax, Math.max(Math.ceil(firstInputLayout.width), 360)),
-        buildSyntaxCell("strategy-col-right", evaluation.result.syntax, Math.max(Math.ceil(resultLayout.width), 400)),
+        buildSyntaxCell(
+            "strategy-col-right",
+            evaluation.result.syntax,
+            Math.max(Math.ceil(resultLayout.width), 400),
+            options.resultSyntaxId,
+        ),
         leftBodyCell,
         rightBodyCell,
         divider,
@@ -772,4 +833,392 @@ export function mountOperatorVisualizer(host: HTMLElement, options: OperatorEmbe
     });
 
     renderOperator();
+}
+
+type ExplorerFieldSpec = {
+    name: string;
+    label: string;
+    defaultValue: string;
+    placeholder?: string;
+    narrow?: boolean;
+};
+
+type ExplorerModeSpec = {
+    id: ExplorerModeId;
+    group: "operator" | "builtin";
+    name: string;
+    symbol: FormulaSegment[];
+    hint?: string;
+    submitLabel?: string;
+    fields: ExplorerFieldSpec[];
+    evaluate: (values: readonly string[]) => ExplorerEvaluation;
+};
+
+const EXPLORER_MODE_SPECS: readonly ExplorerModeSpec[] = [
+    {
+        id: "curry",
+        group: "operator",
+        name: "Currying",
+        symbol: [{ kind: "text", text: "p\u{03BB}" }],
+        hint: "Accepts a well-typed program or built-in strategy (e.g. ev(nat, nat), plus, pi(1; nat, nat)).",
+        submitLabel: "Apply Currying",
+        fields: [
+            {
+                name: "program",
+                label: "Well-typed program syntax",
+                defaultValue: "x: nat, y: nat |- x + y",
+                placeholder: "e.g. x: nat, y: nat |- x + y",
+            },
+        ],
+        evaluate: ([program]) => applyCurryOperator(program),
+    },
+    {
+        id: "pair",
+        group: "operator",
+        name: "Pairing",
+        symbol: [
+            { kind: "text", text: "\u{27E8}\u{27E8}\u{00B7}, \u{00B7}\u{27E9}\u{27E9}" },
+            { kind: "text", text: "l", subscript: true },
+        ],
+        hint: "Both programs must share the same context arena. Also accepts built-in strategies (e.g. ev(nat, nat), plus, pi(1; nat, nat)).",
+        submitLabel: "Apply Pairing",
+        fields: [
+            {
+                name: "left",
+                label: "Left program",
+                defaultValue: "f: nat -> nat |- f 0",
+                placeholder: "e.g. f: nat -> nat |- f 0",
+            },
+            {
+                name: "right",
+                label: "Right program",
+                defaultValue: "f: nat -> nat |- f 1",
+                placeholder: "e.g. f: nat -> nat |- f 1",
+            },
+        ],
+        evaluate: ([left, right]) => applyLeftPairingOperator(left, right),
+    },
+    {
+        id: "compose",
+        group: "operator",
+        name: "Composition",
+        symbol: [{ kind: "text", text: ";" }],
+        hint: "The result arena of the first program must match the context arena of the second. Also accepts built-in strategies (e.g. ev(nat, nat), plus).",
+        submitLabel: "Apply Composition",
+        fields: [
+            {
+                name: "first",
+                label: "First program",
+                defaultValue: "|- \\x: nat. x + 1",
+                placeholder: "e.g. |- \\x: nat. x + 1",
+            },
+            {
+                name: "second",
+                label: "Second program",
+                defaultValue: "f: nat -> nat |- f 2",
+                placeholder: "e.g. f: nat -> nat |- f 2",
+            },
+        ],
+        evaluate: ([first, second]) => applyCompositionOperator(first, second),
+    },
+    {
+        id: "projection",
+        group: "builtin",
+        name: "Projection",
+        symbol: [{ kind: "text", text: "\u{03C0}" }],
+        hint: "Comma-separated context types (a single type gives the identity copycat).",
+        submitLabel: "Build Projection",
+        fields: [
+            {
+                name: "types",
+                label: "Context types",
+                defaultValue: "nat -> nat, nat",
+                placeholder: "e.g. nat -> nat, nat",
+            },
+            {
+                name: "index",
+                label: "Index",
+                defaultValue: "1",
+                placeholder: "1",
+                narrow: true,
+            },
+        ],
+        evaluate: ([types, index]) => buildProjectionBuiltIn(types, index),
+    },
+    {
+        id: "eval",
+        group: "builtin",
+        name: "Evaluation",
+        symbol: [{ kind: "text", text: "ev" }],
+        hint: "Enter argument and result types (e.g. nat, unit, nat -> nat, unit -> unit).",
+        submitLabel: "Build Evaluation",
+        fields: [
+            {
+                name: "argType",
+                label: "Argument type",
+                defaultValue: "nat",
+                placeholder: "e.g. nat",
+            },
+            {
+                name: "resType",
+                label: "Result type",
+                defaultValue: "nat",
+                placeholder: "e.g. nat",
+            },
+        ],
+        evaluate: ([argType, resType]) => buildEvalBuiltIn(argType, resType),
+    },
+    {
+        id: "plus",
+        group: "builtin",
+        name: "Addition",
+        symbol: [{ kind: "text", text: "plus" }],
+        hint: "Built-in addition strategy on Nat \u{2297} Nat \u{2192} Nat.",
+        fields: [],
+        evaluate: () => buildPlusBuiltIn(),
+    },
+];
+
+function renderExplorerEvaluation(evaluation: ExplorerEvaluation): HTMLElement {
+    if (evaluation.kind === "builtin") {
+        const container = document.createElement("div");
+        container.className = "builtin-result";
+
+        const syntaxSection = document.createElement("div");
+        syntaxSection.className = "vis-syntax-section";
+
+        const syntaxTitle = document.createElement("div");
+        syntaxTitle.className = "vis-title";
+        syntaxTitle.textContent = "Strategy syntax";
+
+        const syntax = document.createElement("p");
+        syntax.className = "syntax-output";
+        syntax.id = "strategy-syntax";
+        syntax.append(renderFormulaSegments(evaluation.result.syntax));
+
+        syntaxSection.append(syntaxTitle, syntax);
+
+        const sequences = document.createElement("div");
+        sequences.className = "strategy-sequences";
+        sequences.append(
+            visStrategyTrees(
+                evaluation.result.sequenceTrees,
+                evaluation.result.paths,
+                evaluation.result.ariaLabel,
+                true,
+            ),
+        );
+
+        container.append(syntaxSection, sequences);
+        return container;
+    }
+
+    return renderOperatorEvaluation(evaluation, {
+        headingTag: "h2",
+        resultSyntaxId: "strategy-syntax",
+    });
+}
+
+export type StrategyExplorerBindings = {
+    selectorContainer: HTMLElement;
+    form: HTMLFormElement;
+    fieldsContainer: HTMLElement;
+    hintEl: HTMLElement;
+    submitButton: HTMLButtonElement;
+    errorMessage: HTMLElement;
+    output: HTMLElement;
+    initialMode?: ExplorerModeId;
+};
+
+export function bindStrategyOperatorExplorer(options: StrategyExplorerBindings): void {
+    const {
+        selectorContainer,
+        form,
+        fieldsContainer,
+        hintEl,
+        submitButton,
+        errorMessage,
+        output,
+    } = options;
+
+    const specById = new Map<ExplorerModeId, ExplorerModeSpec>(EXPLORER_MODE_SPECS.map(spec => [spec.id, spec]));
+    const savedValues = new Map<ExplorerModeId, string[]>(
+        EXPLORER_MODE_SPECS.map(spec => [spec.id, spec.fields.map(field => field.defaultValue)]),
+    );
+
+    let currentMode: ExplorerModeId = options.initialMode ?? "curry";
+    let activeFields: OperatorFieldHandle[] = [];
+    const modeButtons = new Map<ExplorerModeId, HTMLButtonElement>();
+
+    const buildSelectorGroup = (title: string, group: "operator" | "builtin") => {
+        const groupEl = document.createElement("div");
+        groupEl.className = "mode-group";
+
+        const heading = document.createElement("span");
+        heading.className = "mode-group-label";
+        heading.textContent = title;
+
+        const buttonsRow = document.createElement("div");
+        buttonsRow.className = "mode-buttons";
+        buttonsRow.setAttribute("role", "group");
+        buttonsRow.setAttribute("aria-label", title);
+
+        for (const spec of EXPLORER_MODE_SPECS.filter(item => item.group === group)) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "mode-button";
+            btn.dataset.mode = spec.id;
+
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "mode-button-name";
+            nameSpan.textContent = spec.name;
+
+            const symSpan = document.createElement("span");
+            symSpan.className = "mode-button-symbol";
+            symSpan.append(renderFormulaSegments(spec.symbol));
+
+            btn.append(nameSpan, symSpan);
+            btn.addEventListener("click", () => selectMode(spec.id));
+            modeButtons.set(spec.id, btn);
+            buttonsRow.append(btn);
+        }
+
+        groupEl.append(heading, buttonsRow);
+        return groupEl;
+    };
+
+    selectorContainer.replaceChildren(
+        buildSelectorGroup("Strategy operators", "operator"),
+        buildSelectorGroup("Built-in strategies", "builtin"),
+    );
+
+    const applyHighlight = (
+        field: OperatorFieldHandle | undefined,
+        parts: TypeString | undefined,
+        paths: Parameters<typeof renderSyntaxParts>[1],
+    ) => {
+        if (!field) return;
+        field.highlight.replaceChildren();
+        if (parts) {
+            field.highlight.append(renderSyntaxParts(parts, paths));
+            field.highlight.scrollLeft = field.input.scrollLeft;
+        }
+    };
+
+    const runCurrentMode = () => {
+        const spec = specById.get(currentMode)!;
+        const values = activeFields.map(field => field.input.value);
+        savedValues.set(currentMode, values);
+
+        for (const field of activeFields) {
+            field.highlight.replaceChildren();
+            field.input.removeAttribute("aria-invalid");
+        }
+
+        try {
+            const evaluation = spec.evaluate(values);
+
+            if (evaluation.kind === "operator") {
+                evaluation.inputs.forEach((item, idx) => {
+                    applyHighlight(activeFields[idx], item.highlight, item.paths);
+                });
+            } else {
+                evaluation.inputHighlights.forEach((parts, idx) => {
+                    applyHighlight(activeFields[idx], parts, evaluation.result.paths);
+                });
+            }
+
+            output.replaceChildren(renderExplorerEvaluation(evaluation));
+            errorMessage.textContent = "";
+            errorMessage.hidden = true;
+        } catch (error) {
+            output.replaceChildren();
+            for (const field of activeFields) {
+                field.input.setAttribute("aria-invalid", "true");
+            }
+            errorMessage.textContent = error instanceof Error ? error.message : String(error);
+            errorMessage.hidden = false;
+        }
+    };
+
+    const selectMode = (modeId: ExplorerModeId) => {
+        currentMode = modeId;
+        const spec = specById.get(modeId)!;
+        const values = savedValues.get(modeId) ?? spec.fields.map(field => field.defaultValue);
+
+        for (const [id, btn] of modeButtons) {
+            const isActive = id === modeId;
+            btn.classList.toggle("is-active", isActive);
+            btn.setAttribute("aria-pressed", String(isActive));
+        }
+
+        hintEl.textContent = spec.hint ?? "";
+        hintEl.hidden = !spec.hint;
+
+        activeFields = [];
+        const fieldEls: HTMLElement[] = [];
+
+        spec.fields.forEach((fieldSpec, idx) => {
+            const row = document.createElement("div");
+            row.className = fieldSpec.narrow ? "arg-field-group arg-field-narrow" : "arg-field-group";
+
+            const inputId = `explore-arg-${spec.id}-${fieldSpec.name}`;
+            const label = document.createElement("label");
+            label.className = "vis-title";
+            label.htmlFor = inputId;
+            label.textContent = fieldSpec.label;
+
+            const syntaxField = document.createElement("div");
+            syntaxField.className = "syntax-field";
+
+            const highlight = document.createElement("div");
+            highlight.className = "syntax-highlight";
+            highlight.setAttribute("aria-hidden", "true");
+
+            const input = document.createElement("input");
+            input.id = inputId;
+            input.name = fieldSpec.name;
+            input.type = "text";
+            input.value = values[idx] ?? fieldSpec.defaultValue;
+            input.required = true;
+            input.autocomplete = "off";
+            input.spellcheck = false;
+            if (fieldSpec.placeholder) input.placeholder = fieldSpec.placeholder;
+            input.setAttribute("aria-describedby", errorMessage.id);
+
+            input.addEventListener("input", () => {
+                highlight.replaceChildren();
+                const currentVals = savedValues.get(currentMode) ?? [];
+                currentVals[idx] = input.value;
+                savedValues.set(currentMode, currentVals);
+            });
+            input.addEventListener("scroll", () => {
+                highlight.scrollLeft = input.scrollLeft;
+            });
+
+            syntaxField.append(highlight, input);
+            row.append(label, syntaxField);
+            fieldEls.push(row);
+            activeFields.push({ input, highlight });
+        });
+
+        fieldsContainer.replaceChildren(...fieldEls);
+        fieldsContainer.hidden = fieldEls.length === 0;
+
+        if (spec.submitLabel) {
+            submitButton.textContent = spec.submitLabel;
+            submitButton.hidden = false;
+        } else {
+            submitButton.hidden = true;
+        }
+
+        runCurrentMode();
+    };
+
+    form.addEventListener("submit", event => {
+        event.preventDefault();
+        runCurrentMode();
+    });
+
+    selectMode(currentMode);
 }

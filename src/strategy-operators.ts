@@ -46,6 +46,12 @@ import { assertNever } from "./utils.js";
 
 export type OperatorKind = "curry" | "pair" | "compose";
 
+export type ExplorerModeId =
+    | OperatorKind
+    | "projection"
+    | "eval"
+    | "plus";
+
 export type FormulaSegment =
     | { kind: "text"; text: string; subscript?: boolean }
     | { kind: "syntax"; parts: TypeString; paths: ArenaPathIndex };
@@ -61,10 +67,19 @@ export type RenderedStrategyBlock = {
 };
 
 export type OperatorEvaluation = {
+    kind: "operator";
     inputLayout?: "stacked" | "side-by-side";
     inputs: (RenderedStrategyBlock & { highlight?: TypeString })[];
     result: RenderedStrategyBlock;
 };
+
+export type BuiltinEvaluation = {
+    kind: "builtin";
+    result: RenderedStrategyBlock;
+    inputHighlights: (TypeString | undefined)[];
+};
+
+export type ExplorerEvaluation = OperatorEvaluation | BuiltinEvaluation;
 
 type ParsedStrategyInput =
     | { kind: "TypingJudgment"; judgment: TypingJudgment }
@@ -110,6 +125,14 @@ function parseLocatedType(raw: string, rawStart: number): LocatedTypeNode {
         sourceString: type.sourceString ?? trimmed,
         sourceStart: rawStart + (leadingWs >= 0 ? leadingWs : 0),
     };
+}
+
+function parseTypeList(source: string): LocatedTypeNode[] {
+    const segments = splitTopLevelCommas(source, 0);
+    if (segments.length === 0 || segments.some(seg => seg.text.trim() === "")) {
+        throw new SyntaxError("Expected one or more comma-separated types");
+    }
+    return segments.map(seg => parseLocatedType(seg.text, seg.start));
 }
 
 function parseStrategyInput(source: string): ParsedStrategyInput {
@@ -207,6 +230,23 @@ function locatedTypesToStringParts(
     return parts;
 }
 
+function singleTypeToStringParts(
+    type: TypeNode,
+    source: string,
+    rootPath: ArenaPath,
+): TypeString {
+    const matchedText = type.sourceString ?? source;
+    const start = source.indexOf(matchedText);
+    if (start === -1) {
+        return [{ string: source }];
+    }
+    return [
+        { string: source.slice(0, start) },
+        ...typeToStringParts(type, rootPath),
+        { string: source.slice(start + matchedText.length) },
+    ];
+}
+
 function typeListToProductType(types: readonly Type[]): Type {
     if (types.length === 0) {
         throw new Error("Expected at least one context type for projection.");
@@ -217,7 +257,7 @@ function typeListToProductType(types: readonly Type[]): Type {
     );
 }
 
-function projectionStrategyFromTypes(
+export function projectionStrategyFromTypes(
     types: readonly Type[],
     oneBasedIndex: number,
 ): {
@@ -415,6 +455,7 @@ export function applyCurryOperator(inputSource: string): OperatorEvaluation {
 
     const inputSyntax = input.buildSyntax(inputPaths);
     return {
+        kind: "operator",
         inputs: [
             {
                 syntax: inputSyntax,
@@ -542,6 +583,7 @@ export function applyLeftPairingOperator(
     const leftSyntax = left.buildSyntax(leftPaths);
     const rightSyntax = right.buildSyntax(rightPaths);
     return {
+        kind: "operator",
         inputLayout: "side-by-side",
         inputs: [
             {
@@ -695,6 +737,7 @@ export function applyCompositionOperator(
     const firstSyntax = first.buildSyntax(firstPaths);
     const secondSyntax = second.buildSyntax(secondPaths);
     return {
+        kind: "operator",
         inputLayout: "side-by-side",
         inputs: [
             {
@@ -727,5 +770,105 @@ export function applyCompositionOperator(
             ariaLabel: "Composed strategy sequences",
             panelRowAlignments: resultRowAlignments,
         },
+    };
+}
+
+export function buildProjectionBuiltIn(
+    typesSource: string,
+    indexSource: string,
+): BuiltinEvaluation {
+    const types = parseTypeList(typesSource);
+    const trimmedIndex = indexSource.trim();
+    if (!/^\d+$/.test(trimmedIndex)) {
+        throw new Error(`Projection index must be a positive integer between 1 and ${types.length}.`);
+    }
+    const index = Number(trimmedIndex);
+    const { strategy, fromArena, toArena } = projectionStrategyFromTypes(types, index);
+    const fromStr = arenaToStringAndTree(fromArena, ["param"]).arenaString;
+    const toStr = arenaToStringAndTree(toArena, ["result"]).arenaString;
+    const paths = indexArenaStringPaths([...fromStr, ...toStr]);
+    const sequenceTrees = strategyTreesFromSequences(
+        strategyToSequences(strategy),
+        fromArena,
+        toArena,
+    );
+
+    const typesHighlight = locatedTypesToStringParts(
+        types.map((type, idx) => ({
+            type,
+            path: contextBindingPath(types.length, idx),
+        })),
+        typesSource,
+    );
+
+    return {
+        kind: "builtin",
+        result: {
+            syntax: buildProjectionSyntaxSegments(index),
+            paths,
+            sequenceTrees,
+            ariaLabel: "Projection strategy sequences",
+        },
+        inputHighlights: [typesHighlight, undefined],
+    };
+}
+
+export function buildEvalBuiltIn(
+    argTypeSource: string,
+    resTypeSource: string,
+): BuiltinEvaluation {
+    const argType = parseType(argTypeSource);
+    const resType = parseType(resTypeSource);
+    const fromArena: Arena = {
+        kind: "ProductArena",
+        left: { kind: "FunctionArena", parameter: arenaFromType(argType), result: arenaFromType(resType) },
+        right: arenaFromType(argType),
+    };
+    const toArena = arenaFromType(resType);
+    const fromStr = arenaToStringAndTree(fromArena, ["param"]).arenaString;
+    const toStr = arenaToStringAndTree(toArena, ["result"]).arenaString;
+    const paths = indexArenaStringPaths([...fromStr, ...toStr]);
+    const sequenceTrees = strategyTreesFromSequences(
+        strategyToSequences(evalStrategyFromTypes(argType, resType)),
+        fromArena,
+        toArena,
+    );
+
+    return {
+        kind: "builtin",
+        result: {
+            syntax: buildEvalSyntaxSegments(argType, resType),
+            paths,
+            sequenceTrees,
+            ariaLabel: "Evaluation strategy sequences",
+        },
+        inputHighlights: [
+            singleTypeToStringParts(argType, argTypeSource, ["param", "right"]),
+            singleTypeToStringParts(resType, resTypeSource, ["result"]),
+        ],
+    };
+}
+
+export function buildPlusBuiltIn(): BuiltinEvaluation {
+    const natArena: Arena = { kind: "NatArena" };
+    const fromArena: Arena = { kind: "ProductArena", left: natArena, right: natArena };
+    const fromStr = arenaToStringAndTree(fromArena, ["param"]).arenaString;
+    const toStr = arenaToStringAndTree(natArena, ["result"]).arenaString;
+    const paths = indexArenaStringPaths([...fromStr, ...toStr]);
+    const sequenceTrees = strategyTreesFromSequences(
+        strategyToSequences(plusStrategy()),
+        fromArena,
+        natArena,
+    );
+
+    return {
+        kind: "builtin",
+        result: {
+            syntax: [{ kind: "text", text: "plus" }],
+            paths,
+            sequenceTrees,
+            ariaLabel: "Addition strategy sequences",
+        },
+        inputHighlights: [],
     };
 }

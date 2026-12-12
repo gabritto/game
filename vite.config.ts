@@ -79,6 +79,7 @@ function markdownMathPlugin(): Plugin {
 }
 
 export default defineConfig({
+    base: "./",
     plugins: [markdownMathPlugin()],
     build: {
         rollupOptions: {

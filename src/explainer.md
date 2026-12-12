@@ -70,7 +70,7 @@ $$
 \end{array}
 $$
 
-We can read this interaction as the context (O) saying, "Give me the evaluation result for the empty context", and the term (P) saying, "The result is 13".
+We can read this interaction as the context (O) saying, “Give me the evaluation result for the empty context”, and the term (P) saying, “The result is 13”.
 The set of all such interactions between a context and a term is called a **strategy**.
 
 The moves a player is allowed to play are determined by **arenas**.
@@ -100,9 +100,9 @@ Note that in this interaction, $n$ is a metavariable: it stands for any natural 
 So the interaction above is actually a set of interactions, one for each $n \in \mathbb{N}$.
 
 In the example, the moves that can be played by Opponent and Proponent when evaluating the term are dictated by the type of the term, $nat \to nat$, which is interpreted as an arena called $Nat \Rightarrow Nat$.
-Arena $Nat \Rightarrow Nat$ defines that first, the term (P) can play only move $*$ (meaning "the result is a function").
-Then, this arena says that this move _enables_ one move for each natural number that the context (O) can play to ask for a result ("what's the result for argument $n$?").
-Finally, each of these moves in turn enables one move for each natural number that the term (P) can play to answer Opponent's question ("the function result is $n+1$").
+Arena $Nat \Rightarrow Nat$ defines that first, the term (P) can play only move $*$ (meaning “the result is a function”).
+Then, this arena says that this move _enables_ one move for each natural number that the context (O) can play to ask for a result (“what's the result for argument $n$?”).
+Finally, each of these moves in turn enables one move for each natural number that the term (P) can play to answer Opponent's question (“the function result is $n+1$”).
 The arrows in the sequence above are *justification pointers*: they point from an enabling move to the move it enabled.
 The strategy for the program $\cdot \vdash \lambda x : nat .\, x + 1 : nat \to nat$ then is the set of all the interactions that look like the one above, for $n = 0, 1, \ldots$.
 
@@ -175,9 +175,9 @@ To understand why that is, let's revisit the dialogue corresponding to the inter
 - O: What's the function result for argument $n$?
 - P: The function result is $n+1$.
 
-Move $*$ corresponds to the Proponent saying, "The result is a function."
-The initial $*$ move enables all initial moves from $A$, which are now labeled as Questions; this amounts to allowing the Opponent to ask, "What's the function result for argument $n$?".
-And the moves that are initial in $A$, which are now labeled as questions, enable moves that are initial in $B$, which remain labeled as answers, allowing the Proponent to answer the Opponent with the result of calling the function, saying "The function result is $n+1$".
+Move $*$ corresponds to the Proponent saying, “The result is a function.”
+The initial $*$ move enables all initial moves from $A$, which are now labeled as Questions; this amounts to allowing the Opponent to ask, “What's the function result for argument $n$?”.
+And the moves that are initial in $A$, which are now labeled as questions, enable moves that are initial in $B$, which remain labeled as answers, allowing the Proponent to answer the Opponent with the result of calling the function, saying “The function result is $n+1$”.
 
 We can visualize the arena $Nat \Rightarrow Nat$, which dictates the moves allowed for term $\lambda x : nat .\, x + 1$, like this:
 
@@ -315,7 +315,7 @@ Now that we have defined arenas, we're ready to define strategies.
 As we alluded to before, strategies are sets of interactions between term and context as a program runs.
 Those interactions are represented as *justified sequences*: sequences of moves from the arenas that represent the context and the term, plus justification pointers which point from a move to the moves it enabled.
 
-Formally, given arenas $A$ and $B$, a justified sequence from $A$ to $B$ is a sequence of moves $m_0 m_1 m_2 \ldots m_{n}$ from $\overline{A} \uplus B$, together with a justification relation $i \curvearrowright j$ ("i justifies j"), such that:
+Formally, given arenas $A$ and $B$, a justified sequence from $A$ to $B$ is a sequence of moves $m_0 m_1 m_2 \ldots m_{n}$ from $\overline{A} \uplus B$, together with a justification relation $i \curvearrowright j$ (“i justifies j”), such that:
 - If $i \curvearrowright j$, then $i < j$ and $m_{i} \vdash_{\overline{A}} m_{j}$ or $m_{i} \vdash_{B} m_{j}$ (a move can only justify a future move, and a move can only justify moves it enables);
 - If $i \curvearrowright k$ and $j \curvearrowright k$, then $i = j$ (each move is justified by at most one move);
 - $m_0$ is an initial move in $\overline{A}$, and it is unjustified;
@@ -382,7 +382,7 @@ We can visualize it like this:
 
 When a term refers to a variable, we can think of the behavior of that variable as being *copied* from the behavior of whatever value the variable is bound to in the context.
 For instance, consider program $x: nat \vdash x$.
-The interpretation of this program is the set of all interactions where the context says, "Give me the evaluation result for the context where $x = n$", and the term responds, "The result is $n$", so that the term merely *copies* whatever value $x$ has.
+The interpretation of this program is the set of all interactions where the context says, “Give me the evaluation result for the context where $x = n$”, and the term responds, “The result is $n$”, so that the term merely *copies* whatever value $x$ has.
 We call that a copycat behavior.
 
 We'll interpret variables as a strategy $\pi_i$ that has copycat behavior of copying the appropriate variable from the context's list of variables.
@@ -665,9 +665,9 @@ $$
 
 You can explore our game semantics interpretation and try out any type or program from our language in the standalone visualizers:
 
-- [Arena visualizer](/arena.html): build and inspect the arena graph for any type expression.
-- [Strategy visualizer](/strategy.html): visualize the strategy for any well-typed program.
-- [Strategy operators visualizer](/strategy-explore.html): visualize the application of strategy operators (currying, pairing, composition) and inspect built-in strategies ($\pi_i$, $\mathrm{ev}$, $\mathrm{plus}$).
+- [Arena visualizer](./arena.html): build and inspect the arena graph for any type expression.
+- [Strategy visualizer](./strategy.html): visualize the strategy for any well-typed program.
+- [Strategy operators visualizer](./strategy-explore.html): visualize the application of strategy operators (currying, pairing, composition) and inspect built-in strategies ($\pi_i$, $\mathrm{ev}$, $\mathrm{plus}$).
 
 ===
 

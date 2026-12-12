@@ -120,10 +120,74 @@
     cursor: pointer;
 }
 
-/* === Embedded strategy operator visualizers === */
+/* === Strategy operator & built-in strategy visualizers === */
+
+.mode-selector {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px 28px;
+    margin: 16px 0 20px;
+}
+
+.mode-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.mode-group-label {
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #000;
+}
+
+.mode-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.mode-button {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.mode-button:hover {
+    background-color: #dcdcdc;
+}
+
+.mode-button.is-active,
+.mode-button.is-active:hover {
+    border-style: inset;
+    border-color: #b8b8b8;
+    background-color: #cfcfcf;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+    color: #000;
+}
+
+.mode-button-symbol {
+    font-size: 0.95em;
+}
+
+.mode-button-symbol sub {
+    font-size: 70%;
+    line-height: 0;
+}
 
 .operator-form {
+    display: flex;
+    flex-direction: column;
     gap: 10px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid #e0e0e0;
+}
+
+.embedded-operator > .operator-form {
+    padding-bottom: 0;
+    border-bottom: 0;
 }
 
 .operator-fields {
@@ -136,12 +200,28 @@
 .arg-field-group {
     display: flex;
     flex-direction: column;
+    flex: 1 1 320px;
+    min-width: 240px;
+}
+
+.embedded-operator .arg-field-group {
     flex: 1 1 260px;
     min-width: 220px;
 }
 
 .arg-field-group > .syntax-field {
     flex: 0 0 auto;
+}
+
+.arg-field-group.arg-field-narrow {
+    flex: 0 0 110px;
+    min-width: 90px;
+}
+
+.operator-hint {
+    margin: 0;
+    font-size: 14px;
+    color: #666;
 }
 
 .operator-actions {
@@ -156,8 +236,18 @@
 }
 
 .operator-output {
-    margin-top: 14px;
+    margin-top: 20px;
     overflow-x: auto;
+}
+
+.embedded-operator > .operator-output {
+    margin-top: 14px;
+}
+
+.builtin-result {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
 
 .strategy-compare {
@@ -238,7 +328,8 @@
     padding-bottom: 2px;
 }
 
-.strategy-syntax-cell > .vis-title {
+.strategy-syntax-cell > .vis-title,
+.operator-extra-item > .vis-title {
     margin-bottom: 0;
 }
 
@@ -298,4 +389,24 @@
 
 .strategy-compare-arrow-badge > svg {
     display: block;
+}
+
+.operator-extra-inputs {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid #e6e6e6;
+}
+
+.operator-extra-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.operator-extra-item + .operator-extra-item {
+    padding-top: 16px;
+    border-top: 1px solid #e6e6e6;
 }
