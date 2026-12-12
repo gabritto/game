@@ -669,10 +669,6 @@ You can explore our game semantics interpretation and try out any type or progra
 - [Strategy visualizer](./strategy.html): visualize the strategy for any well-typed program.
 - [Strategy operators visualizer](./strategy-explore.html): visualize the application of strategy operators (currying, pairing, composition) and inspect built-in strategies ($\pi_i$, $\mathrm{ev}$, $\mathrm{plus}$).
 
-===
-
-TODO: examples in vis for each interpretation rule
-
 ## References
 
 [^ref]
