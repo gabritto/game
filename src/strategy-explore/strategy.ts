@@ -1931,8 +1931,8 @@ export type DecomposedComposedSequence = {
 };
 
 // Replays an even-length sequence of `composeStrategy(first, second)` through the parallel
-// interaction across the hidden intermediate arena B, returning the projected `first` (A -> B)
-// and `second` (B -> C) sequences (preserving their general symbolic O-moves in B) together with
+// interaction across the hidden intermediate arena B, returning the matched `first` (A -> B)
+// and `second` (B -> C) sequences after forwarding labels across B, together with
 // the shared interaction-timeline step index for every move in `first`, `second`, and `composedSequence`.
 export function decomposeComposedSequence(
     composedSequence: Sequence,
@@ -1963,9 +1963,7 @@ export function decomposeComposedSequence(
     mapCopycatNodes(first.resultArena, ["result"], second.contextArena, ["param"], bMirror, true);
 
     const firstPlay: Sequence = [{ label: composedSequence[0].label, node: first.contextArena }];
-    const firstDisplayPlay: Sequence = [{ label: composedSequence[0].label, node: first.contextArena }];
     const secondPlay: Sequence = [];
-    const secondDisplayPlay: Sequence = [];
 
     const firstToInteractionIndices: number[] = [0];
     const secondToInteractionIndices: number[] = [];
@@ -1997,9 +1995,7 @@ export function decomposeComposedSequence(
                 throw new Error(`Invalid composed sequence: A-move at index ${oExtIdx} justifies index ${oMove.back_edge} outside A.`);
             }
             const firstIdx = firstPlay.length;
-            const firstOMove: SequenceNode = { label: oMove.label, node: firstONode, back_edge: firstBackEdge };
-            firstPlay.push(firstOMove);
-            firstDisplayPlay.push(firstOMove);
+            firstPlay.push({ label: oMove.label, node: firstONode, back_edge: firstBackEdge });
             firstToInteractionIndices.push(step);
             firstIdxToExtIdx.set(firstIdx, oExtIdx);
             extIdxToFirstIdx.set(oExtIdx, firstIdx);
@@ -2012,9 +2008,7 @@ export function decomposeComposedSequence(
                 throw new Error(`Invalid composed sequence: C-move at index ${oExtIdx} justifies index ${oMove.back_edge} outside C.`);
             }
             const secondIdx = secondPlay.length;
-            const secondOMove: SequenceNode = { label: oMove.label, node: secondONode, back_edge: secondBackEdge };
-            secondPlay.push(secondOMove);
-            secondDisplayPlay.push(secondOMove);
+            secondPlay.push({ label: oMove.label, node: secondONode, back_edge: secondBackEdge });
             secondToInteractionIndices.push(step);
             secondIdxToExtIdx.set(secondIdx, oExtIdx);
             extIdxToSecondIdx.set(oExtIdx, secondIdx);
@@ -2029,18 +2023,12 @@ export function decomposeComposedSequence(
             if (!resp) {
                 throw new Error(`First strategy stopped responding while decomposing composed sequence before index ${nextExtIdx}.`);
             }
-            const displayResp = first.respond(firstDisplayPlay);
-            const firstDisplayMove =
-                displayResp && displayResp.node === resp.node && displayResp.back_edge === resp.back_edge
-                    ? displayResp
-                    : resp;
 
             const extANode = fromFirstA.get(resp.node);
             if (extANode) {
                 const step = interactionStep++;
                 const firstIdx = firstPlay.length;
                 firstPlay.push(resp);
-                firstDisplayPlay.push(firstDisplayMove);
                 firstToInteractionIndices.push(step);
                 resultToInteractionIndices.push(step);
                 firstIdxToExtIdx.set(firstIdx, nextExtIdx);
@@ -2075,14 +2063,8 @@ export function decomposeComposedSequence(
             const firstIdx = firstPlay.length;
             const secondIdx = secondPlay.length;
             firstPlay.push(resp);
-            firstDisplayPlay.push(firstDisplayMove);
             secondPlay.push({
                 label: resp.label,
-                node: secondBNode,
-                ...(secondBackEdge === undefined ? {} : { back_edge: secondBackEdge }),
-            });
-            secondDisplayPlay.push({
-                label: freshenLabel(secondBNode.label),
                 node: secondBNode,
                 ...(secondBackEdge === undefined ? {} : { back_edge: secondBackEdge }),
             });
@@ -2096,18 +2078,12 @@ export function decomposeComposedSequence(
             if (!resp) {
                 throw new Error(`Second strategy stopped responding while decomposing composed sequence before index ${nextExtIdx}.`);
             }
-            const displayResp = second.respond(secondDisplayPlay);
-            const secondDisplayMove =
-                displayResp && displayResp.node === resp.node && displayResp.back_edge === resp.back_edge
-                    ? displayResp
-                    : resp;
 
             const extCNode = fromSecondC.get(resp.node);
             if (extCNode) {
                 const step = interactionStep++;
                 const secondIdx = secondPlay.length;
                 secondPlay.push(resp);
-                secondDisplayPlay.push(secondDisplayMove);
                 secondToInteractionIndices.push(step);
                 resultToInteractionIndices.push(step);
                 secondIdxToExtIdx.set(secondIdx, nextExtIdx);
@@ -2137,13 +2113,7 @@ export function decomposeComposedSequence(
             const secondIdx = secondPlay.length;
             const firstIdx = firstPlay.length;
             secondPlay.push(resp);
-            secondDisplayPlay.push(secondDisplayMove);
             firstPlay.push({ label: resp.label, node: firstBNode, back_edge: firstBackEdge });
-            firstDisplayPlay.push({
-                label: freshenLabel(firstBNode.label),
-                node: firstBNode,
-                back_edge: firstBackEdge,
-            });
             secondToInteractionIndices.push(step);
             firstToInteractionIndices.push(step);
             firstIdxToSecondIdx.set(firstIdx, secondIdx);
@@ -2154,9 +2124,9 @@ export function decomposeComposedSequence(
 
     return {
         interactionLength: interactionStep,
-        firstSequence: firstDisplayPlay,
+        firstSequence: firstPlay,
         firstToInteractionIndices,
-        secondSequence: secondDisplayPlay,
+        secondSequence: secondPlay,
         secondToInteractionIndices,
         resultToInteractionIndices,
     };
