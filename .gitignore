@@ -9,3 +9,5 @@ dist/
 *.synctex.gz
 *.out
 *.xml
+*.bbl
+*.bcf
