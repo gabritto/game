@@ -472,7 +472,7 @@ test("leaves a judgment with no context as plain text", () => {
   assert.deepEqual(typingJudgmentToStringParts(parseTypingJudgment(source), source), [{ string: source }]);
 });
 
-test("shares context and result paths between strategy string and arena strings", () => {
+test("shares context and result paths between strategy and arenas", () => {
   const source = "x: (nat x unit), f: nat -> unit |- x";
   const judgment = parseTypingJudgment(source);
   const typedTerm = typingJudgmentToTypedTerm(judgment);
@@ -979,7 +979,7 @@ test("keeps distinct strategy background regions strictly separated without touc
   }
 });
 
-test("aligns per-sequence arena string header tokens directly above each arena component's nodes", () => {
+test("aligns per-sequence arena header tokens directly above each arena component's nodes", () => {
   for (const [source, expectedHeader] of [
     ["|- 5", "\u{1D7D9}\u2192Nat"],
     [String.raw`|- \f: nat -> nat. f 2`, "\u{1D7D9}\u2192((Nat\u21D2Nat)\u21D2Nat)"],
@@ -1046,7 +1046,7 @@ test("routes blocked strategy edges via waypoints rendered with D3 curveBasis", 
   }
 });
 
-test("lays out arena graphs in aligned component columns under an arena string title", () => {
+test("lays out arena graphs in aligned component columns under an arena title", () => {
   const cases = [
     "nat",
     "nat x unit",
@@ -1065,7 +1065,7 @@ test("lays out arena graphs in aligned component columns under an arena string t
     const paths = indexArenaStringPaths(arenaString);
     const layout = layoutArena(arena, arenaTree, paths);
 
-    // Header text matches the exact arena string
+    // Header text matches the exact arena
     const expectedHeader = arenaString.map(piece => piece.string).join("");
     assert.equal(layout.headerTokens.map(t => t.text).join(""), expectedHeader, source);
 
@@ -1151,12 +1151,9 @@ test("stacks maximal strategy sequences vertically with each arena header separa
   const layout = layoutStrategyTrees(sequenceTrees, paths);
   assert.equal(layout.panels.length, sequenceTrees.length);
 
-  // Type colon sits centered horizontally above the first panel's arena header string
-  const firstHeaderMinX = Math.min(...layout.panels[0].headerTokens.map(token => token.x - token.width / 2));
-  const firstHeaderMaxX = Math.max(...layout.panels[0].headerTokens.map(token => token.x + token.width / 2));
-  assert.ok(layout.typeColon);
-  assert.ok(Math.abs(layout.typeColon.x - (firstHeaderMinX + firstHeaderMaxX) / 2) < 1e-6);
-  assert.ok(layout.typeColon.y < layout.panels[0].headerY - visConfig.headerBoxHeight / 2);
+  // Arenas title sits above the first panel's arena header
+  assert.ok(layout.arenaStringTitleY !== undefined);
+  assert.ok(layout.arenaStringTitleY < layout.panels[0].headerY - visConfig.headerBoxHeight / 2);
 
   for (let i = 0; i < layout.panels.length; i++) {
     const panel = layout.panels[i];
@@ -1333,7 +1330,7 @@ test("removes EvalStrategy from the grammar while keeping eval strategy tree hel
   assert.equal(varJudgment.term.kind, "Variable");
   assert.equal(varJudgment.term.name, "ev");
 
-  // Arena strings and strategy layout for ev(nat, nat)
+  // Arenas and strategy layout for ev(nat, nat)
   const natType = parseType("nat");
   const [from, to] = evalArenaStrings(natType, natType);
   assert.equal(from.map(p => p.string).join(""), "((Nat\u21D2Nat)\u2297Nat)");

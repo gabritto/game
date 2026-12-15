@@ -172,7 +172,7 @@ function renderStrategyOutput(
     syntaxSection.className = "vis-syntax-section";
     const syntaxTitle = document.createElement("div");
     syntaxTitle.className = "vis-title";
-    syntaxTitle.textContent = "Strategy string";
+    syntaxTitle.textContent = "Strategy";
     syntaxSection.append(syntaxTitle, syntax);
 
     const sequences = document.createElement("div");
@@ -220,7 +220,7 @@ export function mountArenaVisualizer(host: HTMLElement, source: string): void {
 
     const shell = createVisualizerShell({
         inputName: "type",
-        labelText: "Type string",
+        labelText: "Type",
         buttonText: "Build Arena",
         initialValue: source,
     });
@@ -233,7 +233,7 @@ export function mountStrategyVisualizer(host: HTMLElement, source: string): void
 
     const shell = createVisualizerShell({
         inputName: "term",
-        labelText: "Program string",
+        labelText: "Program",
         buttonText: "Build Strategy",
         initialValue: source,
     });
@@ -324,7 +324,7 @@ function renderOperatorEvaluation(
 
         const syntaxTitle = document.createElement("div");
         syntaxTitle.className = "vis-title";
-        syntaxTitle.textContent = "Strategy string";
+        syntaxTitle.textContent = "Strategy";
 
         const syntax = document.createElement("p");
         syntax.className = "syntax-output";
@@ -516,7 +516,7 @@ function renderOperatorEvaluation(
 
             const itemSyntaxTitle = document.createElement("div");
             itemSyntaxTitle.className = "vis-title";
-            itemSyntaxTitle.textContent = "Strategy string";
+            itemSyntaxTitle.textContent = "Strategy";
 
             const itemSyntax = document.createElement("p");
             itemSyntax.className = "syntax-output";
@@ -778,7 +778,7 @@ const EXPLORER_MODE_SPECS: readonly ExplorerModeSpec[] = [
         fields: [
             {
                 name: "program",
-                label: "Program string",
+                label: "Program",
                 defaultValue: "x: nat, y: nat |- x + y",
                 placeholder: "e.g. x: nat, y: nat |- x + y",
             },
@@ -905,7 +905,7 @@ function renderExplorerEvaluation(
 
         const syntaxTitle = document.createElement("div");
         syntaxTitle.className = "vis-title";
-        syntaxTitle.textContent = "Strategy string";
+        syntaxTitle.textContent = "Strategy";
 
         const syntax = document.createElement("p");
         syntax.className = "syntax-output";

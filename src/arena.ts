@@ -126,7 +126,7 @@ export function arenaFromType(type: TypeNode): Arena {
     }
 }
 
-// === Arena string and tree ===
+// === Arena and tree ===
 
 function complementOP(op: OP): OP {
     return op === "opponent" ? "proponent" : "opponent";
@@ -896,7 +896,7 @@ export function shiftArenaBlock<T>(
     block.textMaxX += dx;
 }
 
-// Recursively lays out arena string header tokens and node x-positions so every arena
+// Recursively lays out arena header tokens and node x-positions so every arena
 // component aligns directly above the column of nodes belonging to it.
 export function layoutArenaColumns<T>(
     arena: Arena,
@@ -1269,7 +1269,7 @@ export function renderArenaHeaderTokens<T extends HeaderToken>(
 }
 
 // Computes column-aligned 2D coordinates for an arena tree and its header:
-// - Horizontal (`x`) positions align directly under each component of the arena string title,
+// - Horizontal (`x`) positions align directly under each component of the arena title,
 //   with function `*` moves centered under their `⇒` operator and product roots under their
 //   base/tensor component.
 // - Vertical (`y`) positions place each tree depth `nodeSizeY` below its parent.
@@ -1517,7 +1517,7 @@ export function visArena(
         .attr("y", arenaStringTitleY)
         .attr("dominant-baseline", "central")
         .attr("text-anchor", "start")
-        .text("Arena string");
+        .text("Arena");
 
     sectionTitles.append("text")
         .attr("x", 0)

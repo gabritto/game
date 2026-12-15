@@ -55,7 +55,6 @@ First, the reference programming language we'll use as basis has its syntax defi
 \text{Base types} & G &::=& \text{nat} \mid \text{unit} \\
 \text{Types}      & T &::=& G \mid T \to T \mid T \times T \mid (T) \\
 \text{Terms}      & t &::=& n \mid () \mid x \mid \lambda x : T.\, t \mid t\; t \mid t + t \mid (t) \\
-\text{Values}     & v &::=& n \mid () \mid \lambda x : T.\, t \\
 \text{Contexts}   & \Gamma &::=& \cdot \mid \Gamma, x : T
 \end{array}
 \]
@@ -126,25 +125,25 @@ We divide our data abstraction based on the two core concepts of game semantics:
 
 Arenas are abstracted via several different parts.
 An overview of all the parts and how they relate to each other is found in \cref{fig:arena-abst}.
-First, there are type strings (e.g. ``$nat \to nat$''), which are provided by the user.
-From a type string, we compute a corresponding arena string (e.g. ``$Nat \Rightarrow Nat$''), and an arena graph.
-There is a one-to-one correspondence between type strings, arena strings, and arena graphs.
+First, there are types (e.g. ``$nat \to nat$''), which are provided by the user.
+From a type, we compute a corresponding arena (e.g. ``$Nat \Rightarrow Nat$''), and an arena graph.
+There is a one-to-one correspondence between types, arenas, and arena graphs.
 
-This abstraction comes from how game semantics interprets types, represented here by type strings, as arenas.
-And arenas themselves can be written using arena strings, but they can also be interpreted as graphs.
+This abstraction comes from how game semantics interprets types, represented here by types, as arenas.
+And arenas themselves can be written using arenas, but they can also be interpreted as graphs.
 An arena is mathematically defined as a triple of a set of moves, an enabling relation, and a labeling function.
 To interpret it as a graph, we interpret each move in the set of moves as a node of the graph, and the enabling relation between moves as a set of edges between the nodes.
 The labeling function, which labels moves as either Opponent/Proponent and Question/Answer, gives rise to two node attributes of the same name.
 
-Type strings, arena strings, and arena graphs are composed of subparts.
-A type string is either a base type string, or the concatenation of a type substring (which is itself a type string), a type operator string, and another type substring.
+Types, arenas, and arena graphs are composed of subparts.
+A type is either a base type, or the concatenation of a type substring (which is itself a type), a type operator, and another type substring.
 This matches how we define the syntax for types in our reference programming language as being either a base type, or two existing types composed via a type operator.
-Similarly, an arena string is either a base arena string, or the concatenation of an arena substring, an arena operator string, and another arena substring.
+Similarly, an arena is either a base arena, or the concatenation of a base arena string, an arena operator, and another base arena string.
 And an arena graph is either a base arena graph, or the combination of an arena graph and another arena graph via an arena graph operator.
-There is a one-to-one correspondence between these parts: between base type strings, base arena strings, and base arena graphs.
-This correspondence means we can derive a categorical base type string origin attribute for arena strings: which base type string an arena string corresponds to, if any.
-There is also a one-to-one correspondence between type operator string, arena operator string, and arena graph operator, where an arena graph operator here means a particular way of composing two arena graphs into a single arena graph.
-Analogously, we can derive a categorical type operator string origin attribute for arena operator string, which indicates which type operator string that arena operator string comes from.
+There is a one-to-one correspondence between these parts: between base types, base arenas, and base arena graphs.
+This correspondence means we can derive a categorical base type origin attribute for arenas: which base type an arena corresponds to, if any.
+There is also a one-to-one correspondence between type operator, arena operator, and arena graph operator, where an arena graph operator here means a particular way of composing two arena graphs into a single arena graph.
+Analogously, we can derive a categorical type operator origin attribute for arena operator, which indicates which type operator that arena operator comes from.
 
 Again, this correspondence comes from the fact that game semantics interprets each type as an arena, and similarly interprets each type operator as an arena operator, and the mathematical definition of an arena operator determines a specific way of composing arenas. When we interprete those arenas as arena graphs, we can interpret an arena operator as a way of composing those graphs.
 
@@ -153,12 +152,12 @@ Again, this correspondence comes from the fact that game semantics interprets ea
 \begin{tikzpicture}[
   mainbox/.style={draw, minimum width=2.05cm, minimum height=0.56cm, text height=1.5ex, text depth=.3ex, inner xsep=3pt},
   basebox/.style={draw, font=\scriptsize, minimum width=2.08cm, minimum height=0.50cm, text height=1.5ex, text depth=.3ex, inner xsep=3pt},
-  subbox/.style={draw, very thin, font=\tiny, minimum width=1.54cm, minimum height=0.38cm, text height=1.5ex, text depth=.3ex, inner xsep=2pt},
-  opbox/.style={draw, very thin, font=\tiny, minimum width=1.96cm, minimum height=0.38cm, text height=1.5ex, text depth=.3ex, inner xsep=2pt},
+  subbox/.style={draw, very thin, font=\tiny, minimum width=1.74cm, minimum height=0.38cm, text height=1.5ex, text depth=.3ex, inner xsep=2pt},
+  opbox/.style={draw, very thin, font=\tiny, minimum width=1.88cm, minimum height=0.38cm, text height=1.5ex, text depth=.3ex, inner xsep=2pt},
   edgelbl/.style={right, align=left, font=\tiny, inner xsep=2pt},
 ]
-  \node[mainbox] (node1) at (1.175,3.50) {type string};
-  \node[mainbox] (node2) at (1.175,1.95) {arena string};
+  \node[mainbox] (node1) at (1.175,3.50) {type};
+  \node[mainbox] (node2) at (1.175,1.95) {arena};
   \node[mainbox] (node3) at (1.175,0.40) {arena graph};
   \draw[ultra thin] (0.00,3.96) rectangle (2.35,3.04);
   \node[anchor=south west, font=\tiny, inner xsep=1pt, inner ysep=2pt] at (0.00,3.96) {user input};
@@ -171,35 +170,35 @@ Again, this correspondence comes from the fact that game semantics interprets ea
   \node at (2.57,1.95) {=};
   \node at (2.57,0.40) {=};
 
-  \node[basebox] (node4) at (3.83,3.50) {base type string};
-  \node[basebox] (node5) at (3.83,1.95) {base arena string};
+  \node[basebox] (node4) at (3.83,3.50) {base type};
+  \node[basebox] (node5) at (3.83,1.95) {base arena};
   \node[basebox] (node6) at (3.83,0.40) {base arena graph};
-  \draw[<->] (node4.south) -- node[edgelbl] {corresponds\\(base type string\\origin)} (node5.north);
-  \draw[<->] (node5.south) -- node[edgelbl] {corresponds\\(base type string\\origin)} (node6.north);
+  \draw[<->] (node4.south) -- node[edgelbl] {corresponds\\(base type\\origin)} (node5.north);
+  \draw[<->] (node5.south) -- node[edgelbl] {corresponds\\(base type\\origin)} (node6.north);
 
   \node at (5.17,3.50) {or};
   \node at (5.17,1.95) {or};
   \node at (5.17,0.40) {or};
 
-  \node[subbox] (node7) at (6.42,3.50) {type substring};
-  \node[opbox]  (node9) at (8.51,3.50) {type operator string};
-  \node[subbox] (node8) at (10.60,3.50) {type substring};
-  \node[subbox] (node10) at (6.42,1.95) {arena substring};
-  \node[opbox]  (node11) at (8.51,1.95) {arena operator string};
-  \node[subbox] (node12) at (10.60,1.95) {arena substring};
-  \node[subbox] (node13) at (6.42,0.40) {arena subgraph};
+  \node[subbox] (node7) at (6.43,3.50) {type substring};
+  \node[opbox]  (node9) at (8.51,3.50) {type operator};
+  \node[subbox] (node8) at (10.59,3.50) {type substring};
+  \node[subbox] (node10) at (6.43,1.95) {base arena string};
+  \node[opbox]  (node11) at (8.51,1.95) {arena operator};
+  \node[subbox] (node12) at (10.59,1.95) {base arena string};
+  \node[subbox] (node13) at (6.43,0.40) {base arena graph};
   \node[opbox]  (node14) at (8.51,0.40) {arena graph operator};
-  \node[subbox] (node15) at (10.60,0.40) {arena subgraph};
+  \node[subbox] (node15) at (10.59,0.40) {base arena graph};
 
   \draw (5.47,3.79) rectangle (11.55,3.21);
   \draw (5.47,2.24) rectangle (11.55,1.66);
   \draw (5.47,0.69) rectangle (11.55,0.11);
 
   \draw[<->] (node7.south) -- node[edgelbl] {corresponds} (node10.north);
-  \draw[<->] (node9.south) -- node[edgelbl] {corresponds\\(type operator\\string origin)} (node11.north);
+  \draw[<->] (node9.south) -- node[edgelbl] {corresponds\\(type operator\\origin)} (node11.north);
   \draw[<->] (node8.south) -- node[edgelbl] {corresponds} (node12.north);
   \draw[<->] (node10.south) -- node[edgelbl] {corresponds} (node13.north);
-  \draw[<->] (node11.south) -- node[edgelbl] {corresponds\\(type operator\\string origin)} (node14.north);
+  \draw[<->] (node11.south) -- node[edgelbl] {corresponds\\(type operator\\origin)} (node14.north);
   \draw[<->] (node12.south) -- node[edgelbl] {corresponds} (node15.north);
 \end{tikzpicture}
     \caption{Diagram of data abstraction for arenas.}
@@ -210,78 +209,78 @@ Arena graphs are directed graphs, more specifically directed forests, i.e. sets 
 Each node has the following attributes: a move string label, an Opponent/Proponent (O/P) label, and a Question/Answer (Q/A) label. All of these attributes are categorical, and the last two have cardinality of 2.
 The move string label for a node comes from the name of the move that corresponds to that node, and the O/P and Q/A labels come from the labeling function of the underlying arena.
 
-Additionally, for each node we can derive the base type string origin attribute, similar to the same attribute derived for arena strings.
-This categorical attribute indicates the corresponding base type string of the base arena graph the node belongs to, if any.
-Because an arena is either a base arena, or it is made of base arenas composed via arena operators, some of its moves come from the moves of these base arenas, and these base arenas correspond to a base type string, giving rise to the base type string origin attribute for the node that corresponds to this move.
-We can also derive, for each node, a type operator string origin attribute, similar to the attribute we defined for arena operator strings.
-Some nodes are introduced by an arena graph operator, and this arena graph operator corresponds to an arena operator string, which in turn corresponds to a type operator string, and this is what the attribute captures.
-One thing to note is that, because each arena is constructed by composing base arenas via arena operators, every node in an arena graph will have come from a base arena graph or introduced via an arena graph operator, such that every node will either have a base type string origin attribute or a type operator string origin attribute.
+Additionally, for each node we can derive the base type origin attribute, similar to the same attribute derived for arenas.
+This categorical attribute indicates the corresponding base type of the base arena graph the node belongs to, if any.
+Because an arena is either a base arena, or it is made of base arenas composed via arena operators, some of its moves come from the moves of these base arenas, and these base arenas correspond to a base type, giving rise to the base type origin attribute for the node that corresponds to this move.
+We can also derive, for each node, a type operator origin attribute, similar to the attribute we defined for arena operators.
+Some nodes are introduced by an arena graph operator, and this arena graph operator corresponds to an arena operator, which in turn corresponds to a type operator, and this is what the attribute captures.
+One thing to note is that, because each arena is constructed by composing base arenas via arena operators, every node in an arena graph will have come from a base arena graph or introduced via an arena graph operator, such that every node will either have a base type origin attribute or a type operator origin attribute.
 
-Arena graphs can be infinite: the base arena graph that corresponds to arena string $Nat$ has one node for each natural number.
+Arena graphs can be infinite: the base arena graph that corresponds to arena $Nat$ has one node for each natural number.
 To keep the number of nodes finite in our representation, we will aggregate all such nodes into a single aggregate node.
-Even making the set of nodes finite, an arena graph can grow in its number of nodes and edges as the type string that originates it grows in complexity, but we assume graphs at most 10 nodes deep and 6 nodes wide in our solution, and only use examples that fit this assumption.
+Even making the set of nodes finite, an arena graph can grow in its number of nodes and edges as the type that originates it grows in complexity, but we assume graphs at most 10 nodes deep and 6 nodes wide in our solution, and only use examples that fit this assumption.
 
 \subsubsection{Strategies}
 
 Strategies are also abstracted via several different parts.
 An overview of all the parts and how they relate to each other is found in \cref{fig:strat-abst}.
-First, there are program strings, which are provided by the user.
-A program string (e.g. ``$x: nat \vdash x + 1$'') is composed of a context string (e.g. ``$x: nat$'') and a term string (e.g. ``$x + 1$'').
-Additionally, we derive a term type string from the program string, and from the context string we derive a context type string.
-Note that in this abstraction, a term type string and a context type string are type strings just like the ones used in \cref{subarena}, and the same goes for arena strings and arena graphs here.
-In this vein, there is the same one-to-one correspondence between a context type string, a context arena string, and a context arena graph as defined before, and analogously for term type string, term arena string, and term arena graph.
+First, there are programs, which are provided by the user.
+A program (e.g. ``$x: nat \vdash x + 1$'') is composed of a context (e.g. ``$x: nat$'') and a term (e.g. ``$x + 1$'').
+Additionally, we derive a term type from the program, and from the context we derive a context type.
+Note that in this abstraction, a term type and a context type are types just like the ones used in \cref{subarena}, and the same goes for arenas and arena graphs here.
+In this vein, there is the same one-to-one correspondence between a context type, a context arena, and a context arena graph as defined before, and analogously for term type, term arena, and term arena graph.
 
-This abstraction comes from how game semantics interprets programs, represented here by a program string, as strategies.
+This abstraction comes from how game semantics interprets programs, represented here by a program, as strategies.
 A program is composed of a context, which is a list of variables and their types, and a term, which also has a type.
-The types of the variables in the context gives rise to a context type, and the type of the term to a term type, and in turn those types are interpreted as arenas, and so the context type gives rise to the context type string, to the context arena string, and to the context arena graph, and the same goes for the term type.
+The types of the variables in the context gives rise to a context type, and the type of the term to a term type, and in turn those types are interpreted as arenas, and so the context type gives rise to the context type, to the context arena, and to the context arena graph, and the same goes for the term type.
 And because a strategy is always from some arena $A$ to some arena $B$, a program is therefore interpreted as a strategy from its \textit{context arena} to its \textit{term arena}.
 
 \begin{figure}[ht]
     \centering
 \begin{tikzpicture}
-      \node[draw] (node1) at (-1.28,3.87) {program string};
-    \node[draw] (node2) at (-1.92,3) {context string};
-    \node[draw] at (0.37,3) {term string};
+      \node[draw] (node1) at (-1.28,3.87) {program};
+    \node[draw] (node2) at (-1.92,3) {context};
+    \node[draw] (nodeTermStr) at (0.37,3) {term};
     \draw[->] (node1.south) -- (node2.north);
-    \draw[->] (-0.6,3.6) -- (0,3.27);
+    \draw[->] (node1.south east) -- (nodeTermStr.north);
     \node[node font=\tiny] at (-1,3.4) {contains};
     \draw[ultra thin] (-3.26,4.33) rectangle (1.5,2.6);
     \node[node font=\tiny] at (-2.74,4.4) {user input};
-    \node[draw] at (1.56,1.81) {term type string};
-    \node[draw] (node10) at (-2.83,1.8) {context type string};
-    \node[draw] at (-2.91,0.73) {context arena string};
-    \node[draw] at (1.64,0.73) {term arena string};
-    \node[draw] at (1.64,-0.27) {term arena graph};
-    \node[draw] at (-2.91,-0.27) {context arena graph};
-    \draw[->] (node1.east) -- (1.76,3.87) -- (1.77,2.08);
-    \node[node font=\tiny] at (2.15,3.06) {derive};
+    \node[draw] (nodeTermType) at (1.64,1.81) {term type};
+    \node[draw] (node10) at (-2.91,1.8) {context type};
+    \node[draw] (nodeCtxArena) at (-2.91,0.73) {context arena};
+    \node[draw] (nodeTermArena) at (1.64,0.73) {term arena};
+    \node[draw] (nodeTermGraph) at (1.64,-0.27) {term arena graph};
+    \node[draw] (nodeCtxGraph) at (-2.91,-0.27) {context arena graph};
+    \draw[->] (node1.east) -- (1.64,3.87) -- (nodeTermType.north);
+    \node[node font=\tiny] at (2.05,3.06) {derive};
     \node[node font=\tiny] at (-0.58,-0.8) {inhabits};
-    \node[draw] (node3) at (4.5,-2.23) {strategy string};
+    \node[draw] (node3) at (4.5,-2.23) {strategy};
     \node[draw] (node4) at (-1.04,-1.73) {strategy subtrees};
     \node[draw] (node5) at (-1.04,-3.18) {strategy sequence};
-    \draw[->] (3.27,-2.23) -- (2,-2.5) -- (1.5,-3) -- (0.42,-3.18);
+    \draw[->] (node3.west) -- (2,-2.5) -- (1.5,-3) -- (node5.east);
     \node[node font=\tiny, align=right] at (1.56,-3.33) {corresponds \\
 to set of};
     \draw[<->] (node4.south) -- (node5.north);
     \draw[->] (node4.north) -- (-1.04,-1) -- (-2.5,-1) -- (-2.5,-0.54);
-    \draw[->] (-1.04,-1) -- (1.64,-1) -- (1.64,-0.54);
+    \draw[->] (-1.04,-1) -- (1.64,-1) -- (nodeTermGraph.south);
     \node[node font=\tiny] at (-0.27,-2.42) {corresponds};
     \node[node font=\tiny] at (-4,-3.42) {is a sequence of};
-    \node[draw, align=left] (node9) at (-5,-2.23) {context \& result\\arena nodes};
+    \node[draw, align=left] (node9) at (-5,-2.23) {context \& term\\arena nodes};
     \draw[->] (node5.west) -- (-5,-3.18) -- (-5,-2.68);
     \draw[<-] (node9.north) -- (-5,-1.6) -- (-2.46,-1.6);
     \node[node font=\tiny] at (-3.78,-1.42) {is composed of };
-    \draw[<->] (node10.south) -- (-2.83,1);
-    \draw[<->] (-2.83,0.46) -- (-2.83,0);
-    \draw[<->] (1.8,1.54) -- (1.8,1);
-    \draw[<->] (1.8,0.46) -- (1.8,0);
-    \node[node font=\tiny] at (-2.05,1.27) {corresponds};
-    \node[node font=\tiny] at (-2.05,0.23) {corresponds};
-    \node[node font=\tiny] at (1,1.27) {corresponds};
+    \draw[<->] (node10.south) -- (nodeCtxArena.north);
+    \draw[<->] (nodeCtxArena.south) -- (nodeCtxGraph.north);
+    \draw[<->] (nodeTermType.south) -- (nodeTermArena.north);
+    \draw[<->] (nodeTermArena.south) -- (nodeTermGraph.north);
+    \node[node font=\tiny] at (-2.15,1.27) {corresponds};
+    \node[node font=\tiny] at (-2.15,0.23) {corresponds};
+    \node[node font=\tiny] at (0.90,1.27) {corresponds};
     \node[node font=\tiny] at (3.12,4.92) {corresponds};
-    \node[node font=\tiny] at (1,0.19) {corresponds};
-    \node[node font=\tiny] at (-3.31,2.33) {derive};
-    \draw[->] (node2.south) -- (-1.92,2.35) -- (-2.83,2.35) -- (node10.north);
+    \node[node font=\tiny] at (0.90,0.19) {corresponds};
+    \node[node font=\tiny] at (-3.39,2.33) {derive};
+    \draw[->] (node2.south) -- (-1.92,2.35) -- (-2.91,2.35) -- (node10.north);
     \draw[ultra thin] (-7,2.5) rectangle (6,-3.875483);
     \node[node font=\tiny] at (-6.65,2.67) {output};
     \draw[<->] (-0.88,4.33) -- (-0.88,4.69) -- (4.5,4.71) -- (node3.north);
@@ -290,9 +289,9 @@ to set of};
     \label{fig:strat-abst}
 \end{figure}
 
-From a program string, we compute a strategy string.
-A strategy string corresponds to a set of strategy sequences.
-Each strategy sequence is a sequence of nodes from both the context arena graph and the term arena graph determined by the program string.
+From a program, we compute a strategy.
+A strategy corresponds to a set of strategy sequences.
+Each strategy sequence is a sequence of nodes from both the context arena graph and the term arena graph determined by the program.
 This sequence of nodes is such that, given a node in the sequence, if the node is from the context arena graph, then it is followed by a child node also in the context arena graph, or it is followed by a node in the term arena graph that is the child of the last term arena graph to appear in the sequence thus far, and vice-versa.
 The first node of each graph to appear in the sequence is always a root.
 Each non-root node in the sequence also has an edge, which we'll call its justification edge, from its parent to itself.
@@ -304,9 +303,9 @@ This matches how a strategy is mathematically defined as a set of justified sequ
 Each strategy sequence then corresponds to a justified sequence, and the strategy sequence nodes are the corresponding moves from the justified sequence.
 The justification pointers of the justified sequences respecting the arenas' enabling relations means that the justification pointers correspond to a subset of edges in either arena's graph.
 
-In addition, each strategy string is defined recursively as a combination of strategy operators and strategy strings, which we'll call strategy substrings for clarity.
+In addition, each strategy is defined recursively as a combination of strategy operators and strategies, which we'll call strategy substrings for clarity.
 These strategy substrings also each correspond to a set of strategy sequences, which in turn each correspond to two strategy subtrees.
-These strategy sequences for the strategy substrings are transformed by the strategy operators into sequences that form the strategy sequence for the original strategy string, and analogously, the corresponding strategy subtrees of the strategy substrings are transformed by the strategy operators into subtrees of the original strategy string.
+These strategy sequences for the strategy substrings are transformed by the strategy operators into sequences that form the strategy sequence for the original strategy, and analogously, the corresponding strategy subtrees of the strategy substrings are transformed by the strategy operators into subtrees of the original strategy.
 This matches how game semantics defines the interpretation of programs into strategies recursively as a combination of the interpretation of pieces of the program into substrategies, and strategy operators.
 These substrategies used in these recursive definitions correspond to our strategy substrings.
 
@@ -317,10 +316,10 @@ Because strategy subtrees are subtrees of arena graphs, the same cardinality con
 \begin{figure}[ht]
     \centering
 \begin{tikzpicture}
-    \node[draw] (node1) at (-5.3,3.7) {program string};
+    \node[draw] (node1) at (-5.3,3.7) {program};
     \draw[ultra thin] (-7,4.57) rectangle (4,2.84);
     \node[node font=\tiny] at (-6.46,4.74) {user input};
-    \node[draw] (node3) at (-5.32,1.77) {strategy string};
+    \node[draw] (node3) at (-5.32,1.77) {strategy};
     \node[draw] (node4) at (-5.32,-1) {strategy subtrees};
     \node[draw] (node8) at (-1.7,-1) {strategy subtrees};
     \node[draw] (node11) at (4.27,-1) {strategy subtrees};
@@ -339,10 +338,10 @@ via strategy operator};
     \node[node font=\tiny] at (-6.65,2.67) {output};
 
 
-  \node[draw] (node2) at (-1.7,3.7) {program string};
+  \node[draw] (node2) at (-1.7,3.7) {program};
 
-  \node[draw] (node6) at (-1.7,1.77) {strategy string};
-  \node[draw] (node9) at (4.27,1.77) {strategy string};
+  \node[draw] (node6) at (-1.7,1.77) {strategy};
+  \node[draw] (node9) at (4.27,1.77) {strategy};
 
   \node[draw] (node7) at (-1.7,0.26) {strategy sequence};
   \node[draw] (node12) at (1.72,3.71) {strategy operator};
@@ -383,7 +382,7 @@ We can further divide our tasks into the following subgoals:
             \item \textbf{(TA2)} Identify subtrees of an arena graph that are rooted at nodes that have a Question label. The question moves of an arena have the meaning of calling a function in the reference programming language, so identifying subtrees rooted at a Question node corresponds to identifying which moves of an arena correspond to a function call.
             \item \textbf{(TA3)} Identify which base arena graph in an arena graph a node belongs to.
             This corresponds to identifying the base arena origin of a move. \textbf{TODO: update to refer to origin attributes}
-            \item \textbf{(TA4)} Identify the correspondence between a base type string, base arena string, and base arena graph; identify the correspondence between a type operator string, arena operator string, and arena graph operator.
+            \item \textbf{(TA4)} Identify the correspondence between a base type, base arena, and base arena graph; identify the correspondence between a type operator, arena operator, and arena graph operator.
             This corresponds to understanding how game semantics interprets types into arenas, and consequently base types into base arenas and type operators into arena operators.
             \item \textbf{(TA5)} Identify how each arena graph operator combines arena graphs.
             This corresponds to understanding the mathematical definition of an arena operator, whose behavior is abstracted here as an arena graph operator.
@@ -392,10 +391,10 @@ We can further divide our tasks into the following subgoals:
         \begin{itemize}
             \item \textbf{(TS0)} Identify which move succeeds a given move in the strategy sequences of a strategy.
             This corresponds to understanding the structure of a given justified sequence which composes a strategy, which is one of the key definitions of game semantics.
-            \item \textbf{(TS1)} Identify the correspondence between a context string, a context type string, a context arena string, and context arena graph.
-            Similarly, identify the correspondence between a term type string, term arena string, and term arena graph.
+            \item \textbf{(TS1)} Identify the correspondence between a context, a context type, a context arena, and context arena graph.
+            Similarly, identify the correspondence between a term type, term arena, and term arena graph.
             This corresponds to understanding how a program, which is comprised of a context and a term, gives rise to a context type and a term type, and those in turn are interpreted as a context arena and term arena, with this last step being analogous to task TA4.
-            \item \textbf{(TS2)} Identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy string, and similarly how each strategy subtree in strategy substrings transforms into a strategy subtree in a strategy string.
+            \item \textbf{(TS2)} Identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy, and similarly how each strategy subtree in strategy substrings transforms into a strategy subtree in a strategy.
             This corresponds to understanding the mathematical definition of a strategy operator.
             \item \textbf{TS3} Identify occurrences of different nodes with same move string label in a strategy sequence.
             In a program such as $\cdot \vdash \lambda x: nat.\;x$, the variable $x$ is copied from the argument to the result of the function.
@@ -459,17 +458,17 @@ It also contains a label naming the tree.
 - screenshot
 
 + idioms
-- idiom: change over time interactivity: change type string parameter, controls what items are shown in all the views
+- idiom: change over time interactivity: change type parameter, controls what items are shown in all the views
 - 3 juxtaposed views:
-    - type string, which shows the type but also acts as input
-    - arena string, which shows the arena string corresponding to the input type string
-    - arena graph, which shows the arena graph corresponding to the input type string and arena string
-- for type string and arena string, marks can be thought of as points with a text label that is a base type string or type operator string (correspondingly a base arena string or arena operator string); horizontal ordering matters (strings read left-to-right); vertical position is uniform
+    - type, which shows the type but also acts as input
+    - arena, which shows the arena corresponding to the input type
+    - arena graph, which shows the arena graph corresponding to the input type and arena
+- for type and arena, marks can be thought of as points with a text label that is a base type or type operator (correspondingly a base arena or arena operator); horizontal ordering matters (strings read left-to-right); vertical position is uniform
 - all of those views also have containment poly marks that use the same color hue to denote correspondence of one mark in one view with another in the other views:
-- base type string <-> base arena string <-> base arena (sub)graph
+- base type <-> base arena <-> base arena (sub)graph
 - the relative ordering is also the same for those marks
-- for arena string and arena graph, the horizontal positions are also the same
-- this all encodes the base type string origin attribute
+- for arena and arena graph, the horizontal positions are also the same
+- this all encodes the base type origin attribute
 
 - TODO: what's this coordination pattern called?
 
@@ -480,8 +479,8 @@ It also contains a label naming the tree.
 - graph layout algorithm:
     - based on a rectilinear grid
     - data structure that encodes arena ASTs
-    - each base arena string and arena operator string of the arena string gets its own column
-    - each node is positioned horizontally in the column for its base arena string that has the same base type string origin attribute
+    - each base arena and arena operator of the arena gets its own column
+    - each node is positioned horizontally in the column for its base arena that has the same base type origin attribute
     - each row of nodes is of a fixed length, so the vertical position is computed from the depth of the node in the arena graph
     - D3 just for edge routing: TODO: how?
 - containment mark layout algorithm:
@@ -499,10 +498,10 @@ redundantly encoded because this task is very important for understanding what a
 - proponent/opponent is the least noticeable attribute encoded.
 this is because this attribute is not as important as the others to decode, and it has a very predictable structure: one layer of the tree is O, the other is P, and so on.
 - representing arenas as graphs is not a new idea, and was already used by e.g. honda \& yoshida, and follows naturally from the structure of arenas.
-- same for putting each base arena string and arena operator string into its own column: comes from abramsky and mccusker
+- same for putting each base arena and arena operator into its own column: comes from abramsky and mccusker
 - the three coordinated views arise from the fact that game semantics is all about interpreting types as arenas: this is the core concept I'm trying to convey
 - interactivity allows readers to ask questions and answer their own questions by typing out what they want to visualize
-- parameter is type string because that's what the reader should already be familiar with
+- parameter is type because that's what the reader should already be familiar with
 - we assume small graphs! 10 deep by 6 wide;
 
 \subsubsection{Strategy viewer}
@@ -510,11 +509,11 @@ this is because this attribute is not as important as the others to decode, and 
 - screenshot
 
 + idioms
-- change over time interactivity: change program string parameter, controls what items are shown in all the views
+- change over time interactivity: change program parameter, controls what items are shown in all the views
 - 4 vertically juxtaposed views
-- program string: just has program text label, single mark
-- strategy string: has the strategy string broken up into a context string and a term string, and also the term type string; they're all point marks with text label, read left to right so horizontal position matters and vertical position is uniform
-- arena string: has the context arena string followed by the term arena string
+- program: just has program text label, single mark
+- strategy: has the strategy broken up into a context and a term, and also the term type; they're all point marks with text label, read left to right so horizontal position matters and vertical position is uniform
+- arena: has the context arena followed by the term arena
 - strategy sequences view: for each strategy sequence (small multiples?), stacked vertically, shows the context arena graph, term arena graph; nodes and edges that belong to one of the arena graphs but *not* to one of the subtrees are shown with reduced opacity, such that the resulting different colors encode belonging of a node/edge in the subtrees
 
 - we reuse much of the visual encodings from the arena viewer: poly marks for nodes, w/ shape and outline color and containment marks and all that;
@@ -528,7 +527,7 @@ this is because this attribute is not as important as the others to decode, and 
 
 + tasks:
     - identify sequence of nodes of each strategy sequence
-    - identify the correspondence between a context string, context type string, context arena and context arena graph, and same for term type string etc: achieved by having the color-coded containment mark on each of those elements in each of the strategy string arena string and strategy sequences view
+    - identify the correspondence between a context, context type, context arena and context arena graph, and same for term type etc: achieved by having the color-coded containment mark on each of those elements in each of the strategy, arena and strategy sequences view
     - identify occurrences of different nodes with the same move string label in a strategy sequence;
     partly supported, for variables, by linked brushing, when it's clear that multiple occurrences of the same variable label represent a copying behavior of the underlying move in the justified sequence; this is why linked brushing
     - identify which nodes and edges in an arena graph are part of a strategy subtree: achieved by showing the 
@@ -549,17 +548,17 @@ also note that comparing different sequences of the same strategy is not a task 
 
 + common idioms:
 + for strategy operators vis:
-- interaction: there will be one or two parameters that describe the argument or arguments of the strategy operators; there are program string views like in the strategy viewer
+- interaction: there will be one or two parameters that describe the argument or arguments of the strategy operators; there are program views like in the strategy viewer
 - there will be two/three columns of views: one for each argument, and one for the result
 - each column has:
-- a strategy string view
-- an arena string view
+- a strategy view
+- an arena view
 - strategy sequences multiview stacked vertically
 - these views all use the same idioms as before for strategy views
 - the difference is that, whenever a node from an argument strategy sequence has an equivalent in the result strategy sequence, they have the same vertical position in both. note that vertical ordering still encodes the position of a node in the strategy sequence.
 
 + tasks:
-- identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy string, and similarly for strategy subtrees;
+- identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy, and similarly for strategy subtrees;
 this is achieved by the juxtaposed side-by-side views for each strategy sequence view, and identifying what happens to each node from the argument to the result strategy sequence is assisted by the shared vertical position between those
 
 + design decisions:
@@ -580,7 +579,7 @@ alongside interactive visualizations of each concept presented.
 First, a statically typed programming language will be defined to serve as basis for the rest of the explanation.
 Each game semantics definition will then be presented alongside an initial example accompanied by a matching visualization.
 This visualization will be presented through an interactive view containing the specified example:
-when we define an arena, we'll display an interactive view containing the corresponding type string, arena string, and arena graph, when we define a strategy, we'll display an interactive view containing the corresponding well-typed term string, context and term type strings, arena strings, and arena graphs, a strategy string, and if applicable a strategy operator and strategy substrings, and a set of strategy sequences and their matching strategy subtrees.
+when we define an arena, we'll display an interactive view containing the corresponding type, arena, and arena graph, when we define a strategy, we'll display an interactive view containing the corresponding well-typed term, context and term types, arenas, and arena graphs, a strategy, and if applicable a strategy operator and strategy substrings, and a set of strategy sequences and their matching strategy subtrees.
 
 \section{Implementation}
 
@@ -589,11 +588,11 @@ To write the content of the article, we used the markdown format, with Latex bin
 We used Katex tool \textbf{TODO: what other plugin to markdown -> html} to convert the markdown into html.
 
 For the visualizations themselves, we first defined a grammar for the reference language using a format supported by the Ohm library (TODO: reference), and we used Ohm to extract a parser for the reference language from this grammar.
-Once a type or program string is parsed by Ohm, we convert it to our own data structures that encodes an abstract syntax tree (AST) for types and programs.
+Once a type or program is parsed by Ohm, we convert it to our own data structures that encodes an abstract syntax tree (AST) for types and programs.
 
-For the arena visualization, after we have an AST for a given type, we convert it into an arena AST: a data structure that encodes an arena string as an AST.
+For the arena visualization, after we have an AST for a given type, we convert it into an arena AST: a data structure that encodes an arena as an AST.
 This arena AST is then walked recursively, and from each of its AST nodes we construct two things:
-first, a list of base arena strings and arena operator strings that, when concatenated, form the arena string for the arena AST, and an arena graph that corresponds to the the arena string.
+first, a list of base arenas and arena operators that, when concatenated, form the arena for the arena AST, and an arena graph that corresponds to the arena.
 
 and we'll use the D3 library for the visualizations.
 
