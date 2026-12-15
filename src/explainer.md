@@ -404,9 +404,9 @@ $$
 
 where $x: T \in \Gamma$ and $\pi_x$ is the appropriate projection onto $\sem{T}$.
 
-As an example, we can visualize the strategy $\sem{x: nat, y: nat \vdash y : nat}$ like this:
+As an example, we can visualize the strategy $\sem{x: nat, y: nat \vdash y : nat} = \pi_2$ like this:
 
-<div data-strategy="x: nat, y: nat |- y"></div>
+<div data-operator="projection" data-types="nat, nat" data-index="2"></div>
 
 ### Abstraction
 
@@ -577,7 +577,7 @@ Intuitively, we can interpret $\mathrm{ev}_{A, B}$ as a strategy that has copyca
 
 For instance, we can visualize $\mathrm{ev}_{Nat, Nat}$ like this:
 
-<div data-strategy="ev(nat, nat)"></div>
+<div data-operator="eval" data-arg="nat" data-result="nat"></div>
 
 We can now define our interpretation of function application:
 

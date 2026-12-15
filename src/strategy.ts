@@ -2776,7 +2776,7 @@ function routeStrategyEdge(
 }
 
 // Computes 2D coordinates for a single sequence's context and result strategy trees:
-// - Horizontal (`x`) positions align directly under each component of the arena syntax header
+// - Horizontal (`x`) positions align directly under each component of the arena string header
 //   (`from → to`), with deaggregated played/unplayed pairs grouped together inside their arena column
 //   and function `*` moves centered under their `⇒` operator.
 // - Vertical (`y`) positions encode the linear sequence order: each played move `i` sits at least
@@ -2919,7 +2919,7 @@ export function layoutStrategySequenceTrees(
         return { nodes: positioned, maxWidth };
     };
 
-    // 2) Recursively lay out the arena syntax header tokens and node x-positions so every arena
+    // 2) Recursively lay out the arena string header tokens and node x-positions so every arena
     //    component aligns directly above the column of nodes belonging to it.
     const placeColumn = (columnPaths: readonly ArenaPath[], cx: number) => {
         const columnGroups: LayoutNode[][] = [];
@@ -3165,7 +3165,7 @@ export type StrategyLayout = {
     regions: PositionedStrategyRegion[];
     headerTokens: PositionedHeaderToken[];
     typeColon?: { x: number; y: number };
-    arenaSyntaxTitleY?: number;
+    arenaStringTitleY?: number;
     strategySequencesTitleY?: number;
     rowDividers: StrategyRowDivider[];
     backEdges: RoutedStrategyEdge[];
@@ -3174,7 +3174,7 @@ export type StrategyLayout = {
     height: number;
 };
 
-// Stacks maximal strategy sequence panels vertically, using each sequence's arena syntax header
+// Stacks maximal strategy sequence panels vertically, using each sequence's arena string header
 // to introduce and separate it from the previous sequence.
 export function layoutStrategyTrees(
     sequenceTrees: readonly StrategySequenceTrees[],
@@ -3220,10 +3220,10 @@ export function layoutStrategyTrees(
 
     const hasHeader = rawPanels.length > 0 && rawPanels[0].headerTokens.length > 0;
     const colonY = colonHeight / 2;
-    const arenaSyntaxTitleTop = colonHeight + colonToTitleGap;
-    const arenaSyntaxTitleY = hasHeader ? arenaSyntaxTitleTop + titleHeight / 2 : undefined;
+    const arenaStringTitleTop = colonHeight + colonToTitleGap;
+    const arenaStringTitleY = hasHeader ? arenaStringTitleTop + titleHeight / 2 : undefined;
     let strategySequencesTitleY: number | undefined;
-    let cursorY: number = hasHeader ? arenaSyntaxTitleTop + titleHeight + titleBottomGap : margin;
+    let cursorY: number = hasHeader ? arenaStringTitleTop + titleHeight + titleBottomGap : margin;
     let maxRight = 0;
 
     for (let i = 0; i < rawPanels.length; i++) {
@@ -3332,7 +3332,7 @@ export function layoutStrategyTrees(
         regions,
         headerTokens,
         ...(typeColon ? { typeColon } : {}),
-        ...(arenaSyntaxTitleY === undefined ? {} : { arenaSyntaxTitleY }),
+        ...(arenaStringTitleY === undefined ? {} : { arenaStringTitleY }),
         ...(strategySequencesTitleY === undefined ? {} : { strategySequencesTitleY }),
         rowDividers,
         backEdges,
@@ -3423,7 +3423,7 @@ export function visStrategyTrees(
         regions: allRegions,
         headerTokens: allHeaderTokens,
         typeColon,
-        arenaSyntaxTitleY,
+        arenaStringTitleY,
         strategySequencesTitleY,
         rowDividers: allRowDividers,
         backEdges: allBackEdges,
@@ -3502,7 +3502,7 @@ export function visStrategyTrees(
             .text(":");
     }
 
-    if (arenaSyntaxTitleY !== undefined || strategySequencesTitleY !== undefined) {
+    if (arenaStringTitleY !== undefined || strategySequencesTitleY !== undefined) {
         const sectionTitles = svg.append("g")
             .attr("class", "vis-svg-section-titles")
             .attr("font-family", fontFamily)
@@ -3510,13 +3510,13 @@ export function visStrategyTrees(
             .attr("font-weight", "bold")
             .attr("fill", "currentColor");
 
-        if (arenaSyntaxTitleY !== undefined) {
+        if (arenaStringTitleY !== undefined) {
             sectionTitles.append("text")
                 .attr("x", 0)
-                .attr("y", arenaSyntaxTitleY)
+                .attr("y", arenaStringTitleY)
                 .attr("dominant-baseline", "central")
                 .attr("text-anchor", "start")
-                .text("Arena syntax");
+                .text("Arena string");
         }
 
         if (strategySequencesTitleY !== undefined) {

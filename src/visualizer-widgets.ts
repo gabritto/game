@@ -1,14 +1,12 @@
 import { arenaFromType, arenaToStringAndTree, indexArenaStringPaths, renderSyntaxParts, typeToStringParts, visArena, type TypeString } from "./arena.js";
-import { parseType, parseTypingJudgment, type TypeNode } from "./parser.js";
+import { parseType, parseTypingJudgment } from "./parser.js";
 import {
     arenaStrings,
     computeAlignedPanelTopYs,
-    evalArenaStrings,
     layoutStrategyTrees,
     typedTermToStrategyString,
     typingJudgmentToStringParts,
     typingJudgmentToTypedTerm,
-    visEvalStrategy,
     visStrategy,
     visStrategyTrees,
 } from "./strategy.js";
@@ -142,44 +140,6 @@ export function bindArenaVisualizer(options: VisualizerBindings): void {
     renderArena();
 }
 
-function renderEvalSyntax(argumentType: TypeNode, resultType: TypeNode): DocumentFragment {
-    const argArenaText = arenaToStringAndTree(arenaFromType(argumentType)).arenaString
-        .map(piece => piece.string)
-        .join("");
-    const resArenaText = arenaToStringAndTree(arenaFromType(resultType)).arenaString
-        .map(piece => piece.string)
-        .join("");
-    const fragment = document.createDocumentFragment();
-    fragment.append("ev");
-    const sub = document.createElement("sub");
-    sub.textContent = `${argArenaText}, ${resArenaText}`;
-    fragment.append(sub);
-    return fragment;
-}
-
-function parseExplainerEvalTypes(source: string): [TypeNode, TypeNode] {
-    const match = /^\s*ev\s*\(([\s\S]*)\)\s*$/.exec(source);
-    if (!match) {
-        throw new SyntaxError("Expected ev(A, B)");
-    }
-    const inner = match[1];
-    let depth = 0;
-    let commaIndex = -1;
-    for (let i = 0; i < inner.length; i++) {
-        const ch = inner[i];
-        if (ch === "(") depth++;
-        else if (ch === ")") depth--;
-        else if (ch === "," && depth === 0) {
-            if (commaIndex !== -1) throw new SyntaxError("Expected exactly two types in ev(A, B)");
-            commaIndex = i;
-        }
-    }
-    if (commaIndex === -1) {
-        throw new SyntaxError("Expected two comma-separated types in ev(A, B)");
-    }
-    return [parseType(inner.slice(0, commaIndex)), parseType(inner.slice(commaIndex + 1))];
-}
-
 function buildStrategyDisplay(source: string, syntaxId?: string): {
     highlightContent?: DocumentFragment;
     syntax: HTMLParagraphElement;
@@ -203,23 +163,6 @@ function buildStrategyDisplay(source: string, syntaxId?: string): {
     };
 }
 
-function buildEvalStrategyDisplay(source: string, syntaxId?: string): {
-    syntax: HTMLParagraphElement;
-    svg: SVGSVGElement;
-} {
-    const [argumentType, resultType] = parseExplainerEvalTypes(source);
-    const [from, to] = evalArenaStrings(argumentType, resultType);
-    const paths = indexArenaStringPaths([...from, ...to]);
-
-    const syntax = document.createElement("p");
-    syntax.className = "syntax-output";
-    if (syntaxId) syntax.id = syntaxId;
-    syntax.append(renderEvalSyntax(argumentType, resultType));
-
-    const svg = visEvalStrategy(argumentType, resultType, paths);
-    return { syntax, svg };
-}
-
 function renderStrategyOutput(
     output: HTMLElement,
     syntax: HTMLParagraphElement,
@@ -229,7 +172,7 @@ function renderStrategyOutput(
     syntaxSection.className = "vis-syntax-section";
     const syntaxTitle = document.createElement("div");
     syntaxTitle.className = "vis-title";
-    syntaxTitle.textContent = "Strategy syntax";
+    syntaxTitle.textContent = "Strategy string";
     syntaxSection.append(syntaxTitle, syntax);
 
     const sequences = document.createElement("div");
@@ -277,7 +220,7 @@ export function mountArenaVisualizer(host: HTMLElement, source: string): void {
 
     const shell = createVisualizerShell({
         inputName: "type",
-        labelText: "Type syntax",
+        labelText: "Type string",
         buttonText: "Build Arena",
         initialValue: source,
     });
@@ -290,49 +233,12 @@ export function mountStrategyVisualizer(host: HTMLElement, source: string): void
 
     const shell = createVisualizerShell({
         inputName: "term",
-        labelText: "Program syntax",
+        labelText: "Program string",
         buttonText: "Build Strategy",
         initialValue: source,
     });
     host.replaceChildren(shell.form, shell.output);
     bindStrategyVisualizer(shell);
-}
-
-export function mountEvalStrategyVisualizer(host: HTMLElement, source: string): void {
-    host.classList.add("embedded-vis", "embedded-strategy");
-
-    const shell = createVisualizerShell({
-        inputName: "term",
-        labelText: "Program syntax",
-        buttonText: "Build Strategy",
-        initialValue: source,
-    });
-    host.replaceChildren(shell.form, shell.output);
-
-    const { form, input, highlight, errorMessage, output } = shell;
-    const renderEval = () => {
-        highlight.replaceChildren();
-        try {
-            const { syntax, svg } = buildEvalStrategyDisplay(input.value);
-            renderStrategyOutput(output, syntax, svg);
-            input.removeAttribute("aria-invalid");
-            errorMessage.textContent = "";
-            errorMessage.hidden = true;
-        } catch (error) {
-            output.replaceChildren();
-            input.setAttribute("aria-invalid", "true");
-            errorMessage.textContent = error instanceof Error ? error.message : String(error);
-            errorMessage.hidden = false;
-        }
-    };
-
-    input.addEventListener("input", () => highlight.replaceChildren());
-    form.addEventListener("submit", event => {
-        event.preventDefault();
-        renderEval();
-    });
-
-    renderEval();
 }
 
 function renderFormulaSegments(segments: readonly FormulaSegment[]): DocumentFragment {
@@ -418,7 +324,7 @@ function renderOperatorEvaluation(
 
         const syntaxTitle = document.createElement("div");
         syntaxTitle.className = "vis-title";
-        syntaxTitle.textContent = "Strategy syntax";
+        syntaxTitle.textContent = "Strategy string";
 
         const syntax = document.createElement("p");
         syntax.className = "syntax-output";
@@ -610,7 +516,7 @@ function renderOperatorEvaluation(
 
             const itemSyntaxTitle = document.createElement("div");
             itemSyntaxTitle.className = "vis-title";
-            itemSyntaxTitle.textContent = "Strategy syntax";
+            itemSyntaxTitle.textContent = "Strategy string";
 
             const itemSyntax = document.createElement("p");
             itemSyntax.className = "syntax-output";
@@ -678,7 +584,9 @@ function renderOperatorEvaluation(
 export type OperatorEmbedOptions =
     | { operator: "curry"; input: string }
     | { operator: "pair"; left: string; right: string }
-    | { operator: "compose"; first: string; second: string };
+    | { operator: "compose"; first: string; second: string }
+    | { operator: "projection"; types: string; index: string }
+    | { operator: "eval"; argType: string; resType: string };
 
 type OperatorFieldHandle = {
     input: HTMLInputElement;
@@ -703,29 +611,32 @@ export function mountOperatorVisualizer(host: HTMLElement, options: OperatorEmbe
     const output = document.createElement("div");
     output.className = "vis-output operator-output";
 
-    const fieldDefs: { name: string; label: string; initialValue: string }[] =
+    const modeSpec = EXPLORER_MODE_SPECS.find(spec => spec.id === options.operator)!;
+    const initialValues =
         options.operator === "curry"
-            ? [{ name: "program", label: "Program syntax", initialValue: options.input }]
+            ? [options.input]
             : options.operator === "pair"
-                ? [
-                    { name: "left", label: "Left program", initialValue: options.left },
-                    { name: "right", label: "Right program", initialValue: options.right },
-                ]
-                : [
-                    { name: "first", label: "First program", initialValue: options.first },
-                    { name: "second", label: "Second program", initialValue: options.second },
-                ];
-
-    const submitText =
-        options.operator === "curry"
-            ? "Apply Currying"
-            : options.operator === "pair"
-                ? "Apply Pairing"
-                : "Apply Composition";
+                ? [options.left, options.right]
+                : options.operator === "compose"
+                    ? [options.first, options.second]
+                    : options.operator === "projection"
+                        ? [options.types, options.index]
+                        : [options.argType, options.resType];
+    const fieldDefs = modeSpec.fields.map((field, idx) => ({
+        name: field.name,
+        label: field.label,
+        placeholder: field.placeholder,
+        narrow: field.narrow,
+        initialValue: initialValues[idx],
+    }));
+    const submitText = modeSpec.submitLabel!;
 
     const fields: OperatorFieldHandle[] = [];
 
-    const createFieldElements = (def: { name: string; label: string; initialValue: string }, idx: number) => {
+    const createFieldElements = (
+        def: { name: string; label: string; placeholder?: string; initialValue: string },
+        idx: number,
+    ) => {
         const inputId = `vis-input-${widgetId}-${idx}`;
         const label = document.createElement("label");
         label.className = "vis-title";
@@ -747,6 +658,7 @@ export function mountOperatorVisualizer(host: HTMLElement, options: OperatorEmbe
         input.required = true;
         input.autocomplete = "off";
         input.spellcheck = false;
+        if (def.placeholder) input.placeholder = def.placeholder;
         input.setAttribute("aria-describedby", errorId);
 
         input.addEventListener("input", () => highlight.replaceChildren());
@@ -773,7 +685,7 @@ export function mountOperatorVisualizer(host: HTMLElement, options: OperatorEmbe
         fieldDefs.forEach((def, idx) => {
             const { label, syntaxField } = createFieldElements(def, idx);
             const group = document.createElement("div");
-            group.className = "arg-field-group";
+            group.className = def.narrow ? "arg-field-group arg-field-narrow" : "arg-field-group";
             group.append(label, syntaxField);
             fieldsRow.append(group);
         });
@@ -804,17 +716,18 @@ export function mountOperatorVisualizer(host: HTMLElement, options: OperatorEmbe
             handle.input.removeAttribute("aria-invalid");
         }
         try {
-            const evaluation =
-                options.operator === "curry"
-                    ? applyCurryOperator(fields[0].input.value)
-                    : options.operator === "pair"
-                        ? applyLeftPairingOperator(fields[0].input.value, fields[1].input.value)
-                        : applyCompositionOperator(fields[0].input.value, fields[1].input.value);
+            const evaluation = modeSpec.evaluate(fields.map(field => field.input.value));
 
-            evaluation.inputs.forEach((item, idx) => {
-                applyHighlight(fields[idx], item.highlight, item.paths);
-            });
-            output.replaceChildren(renderOperatorEvaluation(evaluation));
+            if (evaluation.kind === "operator") {
+                evaluation.inputs.forEach((item, idx) => {
+                    applyHighlight(fields[idx], item.highlight, item.paths);
+                });
+            } else {
+                evaluation.inputHighlights.forEach((parts, idx) => {
+                    applyHighlight(fields[idx], parts, evaluation.result.paths);
+                });
+            }
+            output.replaceChildren(renderExplorerEvaluation(evaluation));
             errorMessage.textContent = "";
             errorMessage.hidden = true;
         } catch (error) {
@@ -865,7 +778,7 @@ const EXPLORER_MODE_SPECS: readonly ExplorerModeSpec[] = [
         fields: [
             {
                 name: "program",
-                label: "Well-typed program syntax",
+                label: "Program string",
                 defaultValue: "x: nat, y: nat |- x + y",
                 placeholder: "e.g. x: nat, y: nat |- x + y",
             },
@@ -979,7 +892,10 @@ const EXPLORER_MODE_SPECS: readonly ExplorerModeSpec[] = [
     },
 ];
 
-function renderExplorerEvaluation(evaluation: ExplorerEvaluation): HTMLElement {
+function renderExplorerEvaluation(
+    evaluation: ExplorerEvaluation,
+    options: { headingTag?: "h2" | "div"; resultSyntaxId?: string } = {},
+): HTMLElement {
     if (evaluation.kind === "builtin") {
         const container = document.createElement("div");
         container.className = "builtin-result";
@@ -989,11 +905,11 @@ function renderExplorerEvaluation(evaluation: ExplorerEvaluation): HTMLElement {
 
         const syntaxTitle = document.createElement("div");
         syntaxTitle.className = "vis-title";
-        syntaxTitle.textContent = "Strategy syntax";
+        syntaxTitle.textContent = "Strategy string";
 
         const syntax = document.createElement("p");
         syntax.className = "syntax-output";
-        syntax.id = "strategy-syntax";
+        if (options.resultSyntaxId) syntax.id = options.resultSyntaxId;
         syntax.append(renderFormulaSegments(evaluation.result.syntax));
 
         syntaxSection.append(syntaxTitle, syntax);
@@ -1013,11 +929,16 @@ function renderExplorerEvaluation(evaluation: ExplorerEvaluation): HTMLElement {
         return container;
     }
 
-    return renderOperatorEvaluation(evaluation, {
-        headingTag: "h2",
-        resultSyntaxId: "strategy-syntax",
-    });
+    return renderOperatorEvaluation(evaluation, options);
 }
+
+export type ExplorerInitialValues = {
+    curry?: { program?: string };
+    pair?: { left?: string; right?: string };
+    compose?: { first?: string; second?: string };
+    projection?: { types?: string; index?: string };
+    eval?: { argType?: string; resType?: string };
+};
 
 export type StrategyExplorerBindings = {
     selectorContainer: HTMLElement;
@@ -1028,6 +949,7 @@ export type StrategyExplorerBindings = {
     errorMessage: HTMLElement;
     output: HTMLElement;
     initialMode?: ExplorerModeId;
+    initialValues?: ExplorerInitialValues;
 };
 
 export function bindStrategyOperatorExplorer(options: StrategyExplorerBindings): void {
@@ -1041,9 +963,18 @@ export function bindStrategyOperatorExplorer(options: StrategyExplorerBindings):
         output,
     } = options;
 
+    const explorerId = nextWidgetId++;
     const specById = new Map<ExplorerModeId, ExplorerModeSpec>(EXPLORER_MODE_SPECS.map(spec => [spec.id, spec]));
     const savedValues = new Map<ExplorerModeId, string[]>(
-        EXPLORER_MODE_SPECS.map(spec => [spec.id, spec.fields.map(field => field.defaultValue)]),
+        EXPLORER_MODE_SPECS.map(spec => {
+            const overrides = options.initialValues?.[spec.id as keyof ExplorerInitialValues] as
+                | Record<string, string | undefined>
+                | undefined;
+            return [
+                spec.id,
+                spec.fields.map(field => overrides?.[field.name] ?? field.defaultValue),
+            ];
+        }),
     );
 
     let currentMode: ExplorerModeId = options.initialMode ?? "curry";
@@ -1128,7 +1059,10 @@ export function bindStrategyOperatorExplorer(options: StrategyExplorerBindings):
                 });
             }
 
-            output.replaceChildren(renderExplorerEvaluation(evaluation));
+            output.replaceChildren(renderExplorerEvaluation(evaluation, {
+                headingTag: "h2",
+                resultSyntaxId: "strategy-syntax",
+            }));
             errorMessage.textContent = "";
             errorMessage.hidden = true;
         } catch (error) {
@@ -1162,7 +1096,7 @@ export function bindStrategyOperatorExplorer(options: StrategyExplorerBindings):
             const row = document.createElement("div");
             row.className = fieldSpec.narrow ? "arg-field-group arg-field-narrow" : "arg-field-group";
 
-            const inputId = `explore-arg-${spec.id}-${fieldSpec.name}`;
+            const inputId = `explore-arg-${explorerId}-${spec.id}-${fieldSpec.name}`;
             const label = document.createElement("label");
             label.className = "vis-title";
             label.htmlFor = inputId;

@@ -1,6 +1,7 @@
 # Visualizing Game Semantics
 
 This is an interactive visual explainer website for call-by-value game semantics.
+You can access it at https://gabritto.github.io/game/.
 
 ## Setup
 
@@ -26,7 +27,7 @@ npm run build
 ## Repository structure
 
 After installing dependencies, all of the dependencies will be inside `/node_modules`.
-We use Ohm for parsing type and program syntax, D3.js for building static and interactive visualizations, and Vite as a build tool for the website.
+We use Ohm for parsing type and program strings, D3.js for building static and interactive visualizations, and Vite as a build tool for the website.
 
 Source code scripts for the website is in `/src`, and tests are in `/test`, and the web pages are the `.html` files in the root directory.
 The content of the website is in `explainer.md`.
@@ -36,11 +37,11 @@ All code in this repository with the exception of dependencies in  `/node_module
 The content of the website was fully authored by me.
 
 The structure of `/src` is as follows:
-- All arena-related code is in `arena.ts`, including the data structures for representing arenas, the code to convert type syntax to an arena representation, and the code for visualizing arenas.
+- All arena-related code is in `arena.ts`, including the data structures for representing arenas, the code to convert type string to an arena representation, and the code for visualizing arenas.
 `arena-page.ts` has auxiliary code for embedding the interactive arena view.
-- All strategy-related code is in `strategy.ts`, including the data structures for representing strategies, the code to convert program syntax to a strategy, and the code for visualizing strategies.
+- All strategy-related code is in `strategy.ts`, including the data structures for representing strategies, the code to convert program string to a strategy, and the code for visualizing strategies.
 `strategy-page.ts` has auxiliary code for embedding the interactive strategy view. `strategy-operators.ts` has code for visualizing the strategy operators, and `strategy-operators-page.ts` has auxiliary code for embedding the interactive strategy operators view.
-- `utils.ts` has an utility function, `visualizer-widget.ts` has code for rendering all of the strategy and arena views, `parser.ts` has code for converting the output of the Ohm parser into our AST representation of type and program syntax, and the several `.css` files have styles for the website.
+- `utils.ts` has an utility function, `visualizer-widget.ts` has code for rendering all of the strategy and arena views, `parser.ts` has code for converting the output of the Ohm parser into our AST representation of type and program strings, and the several `.css` files have styles for the website.
 - The two static figures used for arena operators in the explainer are implemented in `explainer.figure.ts`.
 
 `arena.html` is the arena visualizer page, `index.html` is the main explainer page, `strategy.html` is the strategy visualizer page, and `strategy-explore.html` is the strategy operators visualizer page.

@@ -750,20 +750,6 @@ export function buildArenaHierarchy<T extends ArenaLayoutNode>(
     });
 }
 
-export function layoutArenaTree<T extends ArenaLayoutNode>(
-    root: T,
-    emptyNode: T,
-    separation: (a: d3.HierarchyPointNode<T>, b: d3.HierarchyPointNode<T>) => number =
-        (a, b) => (a.parent === b.parent ? 1 : 1.15),
-): d3.HierarchyPointNode<T> {
-    const { nodeSizeX, nodeSizeY } = visConfig;
-    const hierarchy = buildArenaHierarchy(root, emptyNode);
-    // Using d3.tree (Reingold-Tilford "tidy" tree layout) with customizable node separation.
-    return d3.tree<T>()
-        .nodeSize([nodeSizeX, nodeSizeY])
-        .separation(separation)(hierarchy);
-}
-
 // Draw background regions corresponding to arena paths for base arena graphs.
 // Nodes at the same tree level (depth) with the same arena path share a single background region.
 export function getArenaBackgroundRegions<T extends ArenaLayoutNode>(
@@ -910,7 +896,7 @@ export function shiftArenaBlock<T>(
     block.textMaxX += dx;
 }
 
-// Recursively lays out arena syntax header tokens and node x-positions so every arena
+// Recursively lays out arena string header tokens and node x-positions so every arena
 // component aligns directly above the column of nodes belonging to it.
 export function layoutArenaColumns<T>(
     arena: Arena,
@@ -1282,8 +1268,8 @@ export function renderArenaHeaderTokens<T extends HeaderToken>(
         .text(token => token.text);
 }
 
-// Computes column-aligned 2D coordinates for an arena tree and its syntax header:
-// - Horizontal (`x`) positions align directly under each component of the arena syntax title,
+// Computes column-aligned 2D coordinates for an arena tree and its header:
+// - Horizontal (`x`) positions align directly under each component of the arena string title,
 //   with function `*` moves centered under their `⇒` operator and product roots under their
 //   base/tensor component.
 // - Vertical (`y`) positions place each tree depth `nodeSizeY` below its parent.
@@ -1438,7 +1424,7 @@ export function visArena(
     const titleBottomGap = 4;
     const sectionGap = 8;
     const graphTitleGap = 6;
-    const arenaSyntaxTitleY = titleTopPad + titleHeight / 2;
+    const arenaStringTitleY = titleTopPad + titleHeight / 2;
     const headerTop = titleTopPad + titleHeight + titleBottomGap;
     const headerCenterY = headerTop + headerBoxHeight / 2;
     const arenaGraphTitleTop = headerTop + headerBoxHeight + sectionGap;
@@ -1528,10 +1514,10 @@ export function visArena(
 
     sectionTitles.append("text")
         .attr("x", 0)
-        .attr("y", arenaSyntaxTitleY)
+        .attr("y", arenaStringTitleY)
         .attr("dominant-baseline", "central")
         .attr("text-anchor", "start")
-        .text("Arena syntax");
+        .text("Arena string");
 
     sectionTitles.append("text")
         .attr("x", 0)

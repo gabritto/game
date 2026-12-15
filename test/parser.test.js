@@ -472,7 +472,7 @@ test("leaves a judgment with no context as plain text", () => {
   assert.deepEqual(typingJudgmentToStringParts(parseTypingJudgment(source), source), [{ string: source }]);
 });
 
-test("shares context and result paths between strategy syntax and arena strings", () => {
+test("shares context and result paths between strategy string and arena strings", () => {
   const source = "x: (nat x unit), f: nat -> unit |- x";
   const judgment = parseTypingJudgment(source);
   const typedTerm = typingJudgmentToTypedTerm(judgment);
@@ -979,7 +979,7 @@ test("keeps distinct strategy background regions strictly separated without touc
   }
 });
 
-test("aligns per-sequence arena syntax header tokens directly above each arena component's nodes", () => {
+test("aligns per-sequence arena string header tokens directly above each arena component's nodes", () => {
   for (const [source, expectedHeader] of [
     ["|- 5", "\u{1D7D9}\u2192Nat"],
     [String.raw`|- \f: nat -> nat. f 2`, "\u{1D7D9}\u2192((Nat\u21D2Nat)\u21D2Nat)"],
@@ -1046,7 +1046,7 @@ test("routes blocked strategy edges via waypoints rendered with D3 curveBasis", 
   }
 });
 
-test("lays out arena graphs in aligned component columns under an arena syntax title", () => {
+test("lays out arena graphs in aligned component columns under an arena string title", () => {
   const cases = [
     "nat",
     "nat x unit",
@@ -1065,7 +1065,7 @@ test("lays out arena graphs in aligned component columns under an arena syntax t
     const paths = indexArenaStringPaths(arenaString);
     const layout = layoutArena(arena, arenaTree, paths);
 
-    // Header text matches the exact arena syntax string
+    // Header text matches the exact arena string
     const expectedHeader = arenaString.map(piece => piece.string).join("");
     assert.equal(layout.headerTokens.map(t => t.text).join(""), expectedHeader, source);
 
@@ -1441,6 +1441,6 @@ test("accepts optional trailing type annotation and checks it against the inferr
     { string: "nat", path: ["result", "result"] },
   ]);
 
-  const strategySyntax = typedTermToStrategyString(typingJudgmentToTypedTerm(unicodeJudgment));
-  assert.equal(strategySyntax.map(p => p.string).join(""), "\u{27E6} \u{00B7} \u{22A2} (λx: nat. (x + 1)) : nat → nat \u{27E7}");
+  const strategyString = typedTermToStrategyString(typingJudgmentToTypedTerm(unicodeJudgment));
+  assert.equal(strategyString.map(p => p.string).join(""), "\u{27E6} \u{00B7} \u{22A2} (λx: nat. (x + 1)) : nat → nat \u{27E7}");
 });

@@ -1,0 +1,110 @@
+.game-vis-embed {
+  font-family: "KaTeX_Main", Georgia, "STIX Two Math", "Cambria Math", serif;
+  color: #111;
+  background-color: #fff;
+  text-align: left;
+}
+
+.dark .game-vis-embed {
+  padding: 12px 16px;
+  border-radius: 8px;
+}
+
+.game-vis-embed svg text {
+  font-family: "KaTeX_Main", Georgia, "STIX Two Math", "Cambria Math", serif;
+}
+
+.game-vis-embed .embedded-vis {
+  margin: 0;
+}
+
+.game-vis-embed .syntax-field {
+  background: #fff;
+}
+
+.game-vis-embed .syntax-field > input {
+  border-style: solid;
+  border-color: #767676;
+  border-radius: 2px;
+  color: #111;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.game-vis-embed .syntax-field > input:focus-visible {
+  outline: 2px solid #0072b2;
+  outline-offset: 1px;
+}
+
+.game-vis-embed button {
+  appearance: none;
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 2px outset #d6d6d6;
+  border-radius: 0;
+  background-color: #e6e6e6;
+  color: #222;
+  font: inherit;
+  line-height: normal;
+}
+
+.game-vis-embed button:enabled {
+  cursor: pointer;
+}
+
+.game-vis-embed button:enabled:active {
+  border-style: inset;
+  background-color: #d6d6d6;
+}
+
+.game-vis-embed button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.game-vis-embed button:disabled {
+  opacity: 0.6;
+}
+
+.game-vis-embed .mode-button:hover {
+  background-color: #dcdcdc;
+}
+
+.game-vis-embed .mode-button.is-active,
+.game-vis-embed .mode-button.is-active:hover {
+  border-style: inset;
+  border-color: #b8b8b8;
+  background-color: #cfcfcf;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+  color: #000;
+}
+
+.game-vis-embed .syntax-output,
+.game-vis-embed .operator-hint {
+  margin: 0;
+  line-height: 1.3;
+}
+
+.game-vis-embed .syntax-error {
+  margin: 8px 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+}
+
+.game-vis-embed .strategy-pane-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: bold;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #000;
+}
+
+.game-vis-embed .mode-selector {
+  margin: 0 0 12px;
+}
+
+.game-vis-embed .operator-form {
+  max-width: 860px;
+}

@@ -3,7 +3,6 @@ import explainerHtml from "./explainer.md";
 import { visArrowConstruction, visTensorConstruction } from "./explainer-figures.js";
 import {
     mountArenaVisualizer,
-    mountEvalStrategyVisualizer,
     mountOperatorVisualizer,
     mountStrategyVisualizer,
 } from "./visualizer-widgets.js";
@@ -37,11 +36,7 @@ for (const host of container.querySelectorAll<HTMLElement>("[data-arena]")) {
 for (const host of container.querySelectorAll<HTMLElement>("[data-strategy]")) {
     const source = host.dataset.strategy;
     if (!source) continue;
-    if (/^\s*ev\s*\(/.test(source)) {
-        mountEvalStrategyVisualizer(host, source);
-    } else {
-        mountStrategyVisualizer(host, source);
-    }
+    mountStrategyVisualizer(host, source);
 }
 
 for (const host of container.querySelectorAll<HTMLElement>("[data-operator]")) {
@@ -59,6 +54,18 @@ for (const host of container.querySelectorAll<HTMLElement>("[data-operator]")) {
             operator: "compose",
             first: host.dataset.first,
             second: host.dataset.second,
+        });
+    } else if (operator === "projection" && host.dataset.types && host.dataset.index) {
+        mountOperatorVisualizer(host, {
+            operator: "projection",
+            types: host.dataset.types,
+            index: host.dataset.index,
+        });
+    } else if (operator === "eval" && host.dataset.arg && host.dataset.result) {
+        mountOperatorVisualizer(host, {
+            operator: "eval",
+            argType: host.dataset.arg,
+            resType: host.dataset.result,
         });
     }
 }
