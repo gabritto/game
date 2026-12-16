@@ -214,7 +214,7 @@ Game semantics interprets **programs** as **strategies**.
 <div class="mt-3 grid grid-cols-[1.25fr_1px_1fr] gap-5 items-stretch">
 <div class="min-w-0">
 
-- **(TS0)** Identify which moves come after a given move in a strategy sequence
+- **(TS0)** Identify which nodes come after a given node in a strategy sequence
   - Domain: understand the behavior of a justified sequence
 - **(TS1)** Identify the correspondence between:
   - context, context type, context arena, and context arena graph
