@@ -453,7 +453,8 @@ Then, in the second view, the arena view, we show the arena that corresponds to 
 Again, the arena is shown as a sequence of text marks that represent the base arenas and arena operators that make up the arena.
 In the third view, the arena graph view, we show the arena graph that corresponds to the arena above it.
 For the arena graph, we use a point mark for each node, with different symbols, square and circle, to encode the Question/Answer attribute.
-The outline color of these symbols encodes the Proponent/Opponent node attribute, and 
+The outline color of these symbols encodes the Proponent/Opponent node attribute.
+The colors are color blind friendly, and are picked from Okabe and Ito's Color Universal Design \cite{okabe2008cud}.
 We indicate an aggregate node by drawing the node symbol with a double outline, and we also show the move name label inside the node symbol.
 Edges of the graph are simple path marks connecting the node marks, with an arrow at one if its ends to indicate direction.
 
@@ -462,7 +463,7 @@ On the type view, those marks contain each base type.
 On the arena view, they contain each base arena, and on the bottom view, they contain the nodes of each corresponding base arena graph.
 The left-to-right order of each base type and type operator, base arena and arena operator, and the base arena graphs are also the same across the three views.
 The coordinated ordering and hues chosen for the base arenas and base arena graphs in the view redundantly encode the type origin attribute for base arenas and base arena graph nodes: if a base type's containment mark is filled with a green color, then the base arena whose type origin attribute matches that base type is also going to be wrapped in a containment mark filled with green, and all the nodes that share that base type origin attribute are also wrapped in a containment mark of the same color.
-The colors used for the containment marks come from a palette of pastel colors from \cite{harrower2003colorbrewer}.
+The colors used for the containment marks come from a palette of pastel colors from ColorBrewer \cite{harrower2003colorbrewer}.
 They were chosen not to clash with the colors we use for the Proponent/Opponent encoding.
 They are not color blind friendly, but note that the information conveyed by those colors is also redundantly encoded by the vertical ordering and alignment described before.
 
@@ -704,46 +705,47 @@ Then, for each sequence in the list, we use a modified version of the graph layo
 The same ideas are used to implement the strategy operator viewer, with the addition that, for each strategy operator, we implement a function that accepts the argument strategy sequences, and produces the result strategy sequences.
 We also implement a function that decides whether there is a correspondence between a node from an argument stategy sequence and a node from the result strategy sequence, and we use that to modify how the graph layout algorithm assigns vertical positions to a node to keep corresponding nodes aligned.
 
-We used Copilot along with several different LLM models to assist in writing the code for the visualizations and website.
+We used Copilot along with several different large language models to assist in writing the code for the visualizations and website.
 
 \section{Results}
 
 As the reader walks through the explainer article, they encounter the definitions of game semantics, and right after each definition, a matching visualization as described in \cref{solution}.
-For instance, after reading the definition of arena operator $\Rightarrow$, they will encounter \cref{fig:arena-op}, and then the visualization of 
+For instance, after reading the definition of arena operator $\Rightarrow$, they will encounter \cref{fig:arena-op}, and then the interactive visualization of \cref{fig:arena-viewer}, where they can change the input type and visualize its arena.
+
+In terms of performance, there was no noticeable delay in any example we tried on the interactive visualizations. We tested the examples on a Windows laptop with 32GB of RAM, an Intel i7-1065G7 CPU, and a 6GB graphics card.
 
 % Include a list of project milestones, where the work is broken down into a series of smaller chunks that are meaningful and useful for your specific project. Your milestone list shouldn't just be completely generic (eg "requirements analysis, design, initial coding, iterative refinement, final presentation preparation, final paper writeup"). While something analagous to these stages may well make sense for your project, you should also be thinking about how to break down the work into components that are appropriate for your project in specific (eg "create database view", "Complete League View, begin lower ranked features").
 % Milestones should include four numbers: estimated number of hours to carry out each task, actual number hours it took, estimated date of completion, actual date of completion. The Teamline proposal has a good example of this approach. You should also document how the work is split up between team members. Remember that the scope of the work should be commensurate with the size of the group: roughly 80 hours per person.
 \section{Milestones}
 
 \textbf{TODO: update}
-\textbf{TODO: add actual date}
-The total estimated time for the project is 82 hours.
-\Cref{table:milestone} describes each milestone and its estimated and actual completion times.
+The total estimated time for the project was 82 hours.
+\Cref{table:milestone} describes each milestone and its estimated and actual completion times and dates.
 
 \begin{table}[htbp]
 \begin{center}
 \hspace*{-3.5cm}
-\begin{tabular}{| c | c | c | c | c |}
+\begin{tabular}{| c | c | c | c | c | c |}
 \hline
-\textbf{Milestone} & \multicolumn{2}{|c|}{\textbf{Time}} & \textbf{Deadline} & \textbf{Description} \\
-\cline{2-3}
-& Est. & Actual & & \\
+\textbf{Milestone} & \multicolumn{2}{|c|}{\textbf{Time}} & \multicolumn{2}{|c|}{\textbf{Date}} & \textbf{Description} \\
+\cline{2-5}
+& Est. & Actual & Est. & Actual & \\
 \hline
-Proposal & 8h & 8h & Oct 23rd & Write proposal \\
-Arena visualizer & 9h & & Nov 4th & Implement interactive idiom for visualizing arenas \\
-Arena operators & 3h & & Nov 8th & Implement additional static visualizations for arena operators \\
-Project update & 6h & 10h & Nov 18th & Update data and task abstractions \\
-Strategy visualizer & 7h & & Nov 26th & Implement interactive idiom for visualizing strategies \\
-Strategy operators & 8h & & Nov 29th & Implement interactive visualization for strategy operators \\
-Explainer writeup & 10h & & Dec 6th & Write the game semantics explainer to go along the visualizations \\
-Related works & 6h & & Dec 8th & Find, read, and write about related works \\
-Final presentation & 10h & & Dec 11th & Prepare slides and demo, rehearse \\
-Final paper & 15h & & Dec 17th & Final writing pass \\
-\textbf{Total} & 82h & & & \\
+Proposal & 8h & 8h & Oct 23rd & & Write proposal \\
+Arena visualizer & 9h & & Nov 4th & & Implement interactive idiom for visualizing arenas \\
+Arena operators & 3h & & Nov 8th & & Implement additional static visualizations for arena operators \\
+Project update & 6h & 10h & Nov 18th & & Update data and task abstractions \\
+Strategy visualizer & 7h & & Nov 26th & & Implement interactive idiom for visualizing strategies \\
+Strategy operators & 8h & & Nov 29th & & Implement interactive visualization for strategy operators \\
+Explainer writeup & 10h & & Dec 6th & & Write the game semantics explainer to go along the visualizations \\
+Related works & 6h & & Dec 8th & & Find, read, and write about related works \\
+Final presentation & 10h & & Dec 11th & & Prepare slides and demo, rehearse \\
+Final paper & 15h & & Dec 17th & & Final writing pass \\
+\textbf{Total} & 82h & & & & \\
 \hline
 
 \end{tabular}
-\caption{Milestones and estimated/actual times.}
+\caption{Milestones and estimated/actual times and dates.}
 \label{table:milestone}
 \end{center}
 \end{table}
