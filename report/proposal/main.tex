@@ -402,7 +402,7 @@ We can further divide our tasks into the following subgoals:
             \item \task{TS1}\label{task:ts1} Identify the correspondence between a context, a context type, a context arena, and context arena graph.
             Similarly, identify the correspondence between a term type, term arena, and term arena graph.
             This corresponds to understanding how a program, which is comprised of a context and a term, gives rise to a context type and a term type, and those in turn are interpreted as a context arena and term arena, with this last step being analogous to task TA4.
-            \item \task{TS2}\label{task:ts2} Identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy, and similarly how each strategy subtree in strategy substrings transforms into a strategy subtree in a strategy.
+            \item \task{TS2}\label{task:ts2} Identify how each strategy operator transforms argument strategy sequences transforms into a result strategy sequence, and similarly how each operator transforms argument strategy subtrees into result strategy subtrees. \textbf{TODO: review the terminology we use for this in the corresponding diagram}
             This corresponds to understanding the mathematical definition of a strategy operator.
             \item \task{TS3}\label{task:ts3} Identify occurrences of different nodes with same move name label in a strategy sequence.
             In a program such as $\cdot \vdash \lambda x: nat.\;x$, the variable $x$ is copied from the argument to the result of the function.
@@ -418,7 +418,7 @@ We can further divide our tasks into the following subgoals:
 
 % proposed infovis solution.
 %  You may not have much detail yet on visual encoding & idiom, but write down what you can.
-\section{Solution}
+\section{Solution}\label{solution}
 
 Our article on game semantics explains the definitions of arenas and strategies, with a visualization following each definition. Most of the visualizations are interactive, and allow the reader to control what is visualized by changing one or more parameters, but those visualizations are initially presented with a default parameter that we picked to illustrate a particular point of the textual explanation.
 
@@ -453,8 +453,7 @@ Then, in the second view, the arena view, we show the arena that corresponds to 
 Again, the arena is shown as a sequence of text marks that represent the base arenas and arena operators that make up the arena.
 In the third view, the arena graph view, we show the arena graph that corresponds to the arena above it.
 For the arena graph, we use a point mark for each node, with different symbols, square and circle, to encode the Question/Answer attribute.
-The outline hue of these symbols encodes the Proponent/Opponent node attribute.
-\textbf{TODO: where do hues come from?}
+The outline color of these symbols encodes the Proponent/Opponent node attribute, and 
 We indicate an aggregate node by drawing the node symbol with a double outline, and we also show the move name label inside the node symbol.
 Edges of the graph are simple path marks connecting the node marks, with an arrow at one if its ends to indicate direction.
 
@@ -463,11 +462,14 @@ On the type view, those marks contain each base type.
 On the arena view, they contain each base arena, and on the bottom view, they contain the nodes of each corresponding base arena graph.
 The left-to-right order of each base type and type operator, base arena and arena operator, and the base arena graphs are also the same across the three views.
 The coordinated ordering and hues chosen for the base arenas and base arena graphs in the view redundantly encode the type origin attribute for base arenas and base arena graph nodes: if a base type's containment mark is filled with a green color, then the base arena whose type origin attribute matches that base type is also going to be wrapped in a containment mark filled with green, and all the nodes that share that base type origin attribute are also wrapped in a containment mark of the same color.
+The colors used for the containment marks come from a palette of pastel colors from \cite{harrower2003colorbrewer}.
+They were chosen not to clash with the colors we use for the Proponent/Opponent encoding.
+They are not color blind friendly, but note that the information conveyed by those colors is also redundantly encoded by the vertical ordering and alignment described before.
 
 In addition, nodes in the arena graph and base arenas and arena operators that have a matching type origin attribute are vertically aligned.
 The arena graph is otherwise drawn top to bottom in layers corresponding to its depth in the tree.
 
-\subsubsection{Graph layout algorithm}
+\subsubsection{Graph layout algorithm}\label{graph}
 
 Nodes in an arena graph are aligned with their corresponding base arenas and arena operators.
 To achieve this, our graph layout algorithm is based on placing nodes on a rectilinear grid of rows and columns.
@@ -657,55 +659,57 @@ The difference between this visualization and the strategy viewer is that here, 
 In the example shown in \cref{fig:strat-op-viewer}, the first node of the first argument and the last node of the second argument correspond to the first and last nodes of the result strategy sequence, so they are positioned in the same row.
 The correspondence between argument nodes and result nodes, if any exists, is a function of the behavior of the selected strategy operator.
 
+If the user selects the ``Evaluation ev'' button under ``Built-in strategies'' instead of the ``Composition ;'' button, they see the visualization shown in \cref{fig:strat-ev}.
+The built-in evaluation strategy is controled by two parameters: an argument type and a result type.
+Accordingly, there are two type views in our visualization, which double as text-input widgets.
+The rest of the visualization is identical to the one used in strategy viewer to show a strategy, but here there is no program view because built-in strategies do not have a corresponding program.
+
+\begin{figure}[!ht]
+    \centering
+    \includegraphics[width=\linewidth]{strat ev.png}
+    \caption{Strategy operator viewer showing the visualization when the user selects the built-in strategy ``Evaluation ev' in the top row buttom, and inputs argument type ``nat'' and result type ``nat''.
+    This visualization shows the built-in strategy ``$ev_{Nat, Nat}$'', reusing the same structure and idioms as the strategy viewer, except there is no program view.}
+    \label{fig:strat-ev}
+\end{figure}
+
+
 \subsubsection{Supported tasks and design decisions}
 
-
-
-
-+ tasks:
-- identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy, and similarly for strategy subtrees;
-this is achieved by the juxtaposed side-by-side views for each strategy sequence view, and identifying what happens to each node from the argument to the result strategy sequence is assisted by the shared vertical position between those
-
-+ design decisions:
-- we use juxtaposed views here instead of animation because there are lots of moving parts;
-even if we animated, say, one node at a time, the user would have to potentially *remember* all of the previous movements;
-
-+ for each viewer: usage scenario
-
-\textbf{TODO: idioms and visual encoding}
-\textbf{TODO: design decisions}
-\textbf{Connect with tasks now or in results? probably in results}
-\textbf{Maybe merge results/usage scenarios with this section, so we can talk about each vis in layers}
-\textbf{TODO: algorithm for laying out nodes of the graphs in a rectilinear grid}
-
-
-\textbf{incorporate intro below into this section}
-alongside interactive visualizations of each concept presented.
-First, a statically typed programming language will be defined to serve as basis for the rest of the explanation.
-Each game semantics definition will then be presented alongside an initial example accompanied by a matching visualization.
-This visualization will be presented through an interactive view containing the specified example:
-when we define an arena, we'll display an interactive view containing the corresponding type, arena, and arena graph, when we define a strategy, we'll display an interactive view containing the corresponding well-typed term, context and term types, arenas, and arena graphs, a strategy, and if applicable a strategy operator and strategy substrings, and a set of strategy sequences and their matching strategy subtrees.
+This visualization supports task \ref{task:ts2} of identifying how each strategy operator transforms its argument strategies into a result strategy.
+We chose to use the juxtaposed views for the argument and result strategies so that it is easier to compare the strategies and their sequences, and this comparison is also aided by the horizontal alignment of corresponding nodes across each strategy sequence.
+We briefly considered using animation instead of juxtaposed views, but we thought there would be too many moving edges and nodes to follow, and even if we animated one node and edge moving at a time, the user would still have to remember quite a lot.
 
 \section{Implementation}
 
-The article is implemented as a website using HTML, CSS and JavaScript.
-To write the content of the article, we used the markdown format, with Latex bindings for the mathematical typesetting, and embedded html for inserting the visualizations.
-We used Katex tool \textbf{TODO: what other plugin to markdown -> html} to convert the markdown into html.
+The article and the interactive visualizations are implemented as a website using HTML, CSS and JavaScript.
 
-For the visualizations themselves, we first defined a grammar for the reference language using a format supported by the Ohm library (TODO: reference), and we used Ohm to extract a parser for the reference language from this grammar.
-Once a type or program is parsed by Ohm, we convert it to our own data structures that encodes an abstract syntax tree (AST) for types and programs.
+We write the content of the article using markdown with embedded Latex for mathematical typesetting, and embedded HTML for inserting the visualizations.
+We use the Vite, rehype-katex, and remark tools to convert the markdown into HTML.
 
-For the arena visualization, after we have an AST for a given type, we convert it into an arena AST: a data structure that encodes an arena as an AST.
-This arena AST is then walked recursively, and from each of its AST nodes we construct two things:
-first, a list of base arenas and arena operators that, when concatenated, form the arena for the arena AST, and an arena graph that corresponds to the arena.
+To support the inputs of the interactive visualizations, we define a grammar for the reference programming language using the Ohm format, and use the Ohm library (TODO: reference) to construct a parser for the reference language from this grammar.
+Once a type or program is parsed by Ohm, we convert it to our own abstract syntax tree (AST) data structure.
 
-and we'll use the D3 library for the visualizations.
+For the arena viewer, after we have an AST of a type, we convert it into an arena AST: a data structure that encodes an arena as an AST.
+This arena AST is then walked recursively to produce the list of base arenas and arena operators that form the arena we display, and also the graph data structure of the arena graph.
+We then apply the graph layout algorithm described in \cref{graph} to compute positions for each node in the graph, and to compute paths for the edges.
+We use the D3 library to draw the nodes and edges as SVGs.
+We also use D3 to draw the SVGs for the arena operator figures.
 
+For the strategy viewer, our approach was similar.
+After we have an AST of a program, including its context and term, we compute the term type by type checking the program.
+Then, we compute the context and term arena ASTs from the context and the term types.
+We also process the program to produce a list of the strategy sequences that corresponds to the program's strategy.
+Then, for each sequence in the list, we use a modified version of the graph layout algorithm used in the previous step to draw the context and term arena graphs, keeping the same assignment of horizontal position, but assigning vertical positions based on the index of a node in the sequence.
+
+The same ideas are used to implement the strategy operator viewer, with the addition that, for each strategy operator, we implement a function that accepts the argument strategy sequences, and produces the result strategy sequences.
+We also implement a function that decides whether there is a correspondence between a node from an argument stategy sequence and a node from the result strategy sequence, and we use that to modify how the graph layout algorithm assigns vertical positions to a node to keep corresponding nodes aligned.
+
+We used Copilot along with several different LLM models to assist in writing the code for the visualizations and website.
 
 \section{Results}
 
-\textbf{TODO: usage scenarios}
-\textbf{TODO: screenshots in png of each thing for each scenario}
+As the reader walks through the explainer article, they encounter the definitions of game semantics, and right after each definition, a matching visualization as described in \cref{solution}.
+For instance, after reading the definition of arena operator $\Rightarrow$, they will encounter \cref{fig:arena-op}, and then the visualization of 
 
 % Include a list of project milestones, where the work is broken down into a series of smaller chunks that are meaningful and useful for your specific project. Your milestone list shouldn't just be completely generic (eg "requirements analysis, design, initial coding, iterative refinement, final presentation preparation, final paper writeup"). While something analagous to these stages may well make sense for your project, you should also be thinking about how to break down the work into components that are appropriate for your project in specific (eg "create database view", "Complete League View, begin lower ranked features").
 % Milestones should include four numbers: estimated number of hours to carry out each task, actual number hours it took, estimated date of completion, actual date of completion. The Teamline proposal has a good example of this approach. You should also document how the work is split up between team members. Remember that the scope of the work should be commensurate with the size of the group: roughly 80 hours per person.
