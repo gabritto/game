@@ -224,7 +224,7 @@ Some nodes are introduced by an arena graph operator, and this arena graph opera
 One thing to note is that, because each arena is constructed by composing base arenas via arena operators, every node in an arena graph will have come from a base arena graph or introduced via an arena graph operator, such that every node will either have a base type origin attribute or a type operator origin attribute.
 
 Arena graphs can be infinite: the base arena graph that corresponds to arena $Nat$ has one node for each natural number.
-To keep the number of nodes finite in our representation, we will aggregate all such nodes into a single aggregate node.
+To keep the number of nodes finite in our representation, we will aggregate all such nodes into a single aggregate node, and use variable label ``$n$'' to indicate that such an aggregate node represents all natural numbers.
 Even making the set of nodes finite, an arena graph can grow in its number of nodes and edges as the type that originates it grows in complexity, but we assume graphs at most 10 nodes deep and 6 nodes wide in our solution, and only use examples that fit this assumption.
 
 \subsubsection{Strategies}
@@ -305,6 +305,7 @@ Each non-root node in the sequence also has an edge, which we'll call its justif
 These edges are existing edges from the context arena graph and the term arena graph.
 This structure and constraints mean that, if we take a strategy sequence and produce a subsequence of it with just the nodes and edges in the context arena graph, we will have a rooted subtree of the context arena graph, and if we produce a subsequence of it with just the nodes in the term arena graph, we will have a rooted subtree of the term arena graph.
 Thus, each strategy sequence corresponds to two strategy subtrees: one in the context arena graph, one in the term arena graph.
+\textbf{TODO: derived attribute: order of node in sequence}
 
 This matches how a strategy is mathematically defined as a set of justified sequences from an arena $A$ to an arena $B$, with each justified sequence being a sequence of moves in either arena, plus justification pointers from one move to another where the pointers have to respect the enabling relation.
 Each strategy sequence then corresponds to a justified sequence, and the strategy sequence nodes are the corresponding moves from the justified sequence.
@@ -396,8 +397,8 @@ We can further divide our tasks into the following subgoals:
         \end{itemize}
     \item Understand strategies:
         \begin{itemize}
-            \item \task{TS0}\label{task:ts0} Identify which move succeeds a given move in the strategy sequences of a strategy.
-            This corresponds to understanding the structure of a given justified sequence which composes a strategy, which is one of the key definitions of game semantics.
+            \item \task{TS0}\label{task:ts0} Identify which nodes succeed a given node in the strategy sequences of a strategy.
+            This corresponds to understanding the structure of a given justified sequence that makes up a strategy, which is one of the key definitions of game semantics.
             \item \task{TS1}\label{task:ts1} Identify the correspondence between a context, a context type, a context arena, and context arena graph.
             Similarly, identify the correspondence between a term type, term arena, and term arena graph.
             This corresponds to understanding how a program, which is comprised of a context and a term, gives rise to a context type and a term type, and those in turn are interpreted as a context arena and term arena, with this last step being analogous to task TA4.
@@ -410,7 +411,7 @@ We can further divide our tasks into the following subgoals:
         \end{itemize}
     \item Understand the relationship between arenas and strategies:
         \begin{itemize}
-            \item \task{TAS1}\label{task:tas1} Identify which nodes and edges in an arena graph are part of a strategy subtree.
+            \item \task{TAS1}\label{task:tas1} Identify which nodes and edges in a context or term arena graph are part of a strategy subtree.
             This corresponds to understanding that the justified sequences in a strategy from arena $A$ to arena $B$ are composed of moves taken from those arenas, and their justification pointers come from the enabling relations of those arenas, which are key parts of the mathematical definition of justified sequences and therefore of strategies.
         \end{itemize}
 \end{itemize}
@@ -419,8 +420,9 @@ We can further divide our tasks into the following subgoals:
 %  You may not have much detail yet on visual encoding & idiom, but write down what you can.
 \section{Solution}
 
-Our article on game semantics explains the definitions of arenas and strategies, and embeds static and interactive visualizations for each definition.
-We will describe and visually analyze each of those.
+Our article on game semantics explains the definitions of arenas and strategies, with a visualization following each definition. Most of the visualizations are interactive, and allow the reader to control what is visualized by changing one or more parameters, but those visualizations are initially presented with a default parameter that we picked to illustrate a particular point of the textual explanation.
+
+We will walk through each of the visualizations we used, analyze them visually, and explain the rationale behind them.
 
 \subsection{Arena viewer}
 
@@ -553,122 +555,112 @@ The mathematical definition of strategy is accompanied by an embedded interactiv
 \begin{figure}[!ht]
     \centering
     \includegraphics[width=\linewidth]{strat viewer.png}
-    \caption{Strategy viewer showing the visualization when the user inputs the program ``|- \\x: nat. x + 1''.
+    \caption{Strategy viewer showing the visualization when the user inputs the program ``\textbar{}- \textbackslash{}x: nat. x + 1''.
     The top view, which also acts as a control widget for the visualization, shows the program, including a context and a term, the user input. The second view shows the strategy corresponding to that type, and the third view shows the context and term arenas corresponding to the context and term of the program.
     The bottom view shows the strategy sequences that make up the strategy. The sequence can be read top to bottom, looking only at the nodes and edges shown with full size and opacity.}
     \label{fig:strat-viewer}
 \end{figure}
 
-In this visualization, shown in \cref{fig:strat-viewer}, the user can write a program from our reference programming language in the text-input widget titled "Program" in the top row.
+In this visualization, shown in \cref{fig:strat-viewer}, the user can write a program from our reference programming language in the text-input widget titled ``Program'' in the top row.
 Then, they can press the ``Build Strategy'' button to the right, and the visualization will update to show elements that match the input, or a parsing error message if what the user wrote is not recognized as part of the reference programming language, similar to what happens in the arena viewer.
+If the user hovers over one of the labels ``$n_0$'' in any of the two nodes that contain it, then all of the occurrences of that label are highlighted and their font size increased, as shown in \cref{fig:strat-viewer-highlight}.
+
+\begin{figure}[!ht]
+    \centering
+    \includegraphics[width=\linewidth]{strat viewer highlight.png}
+    \caption{The same strategy viewer visualization as \cref{fig:strat-viewer}, but with all occurrences of node label ``$n_0$'' highlighted with a yellow background.}
+    \label{fig:strat-viewer-highlight}
+\end{figure}
+
 
 Assuming the user input is a valid program in our reference programming language, the visualization shows four elements in four vertically juxtaposed, coordinated views.
 First, the text-input widget that acts as the visualization parameter also doubles as the program view.
-In this view, a program is shown as a sequence of its context followed by its term.
+In this view, a program is shown as its context followed by its term.
+Then, in the second view, we show the strategy that corresponds to the program.
+The strategy is a text that contains the context in it, and also the term type, which we derive from the program by type checking it.
+In the third view, we show the context and term arenas which correspond to the context and term types, and in the last view, we show the strategy sequences.
 
-\subsubsection{Arena viewer}
+We divide the strategy sequences view into smaller views, stacked vertically, each one showing one strategy sequence, as seen in \cref{fig:strat-viewer-2}.
+Each individual strategy sequence view shows the context arena graph on the left, and the term arena right on the right, using the same visual encodings as in the arena viewer, with two key differences.
+First, the nodes and edges of the context and term arena graphs that are not part of the strategy sequence are shown with reduced opacity and, in the case of nodes, reduced size.
+That means the nodes and edges shown with full opacity and size are exactly the ones that form the strategy subtrees.
 
-- screenshot
+Additionally, we encode each strategy sequence as a sequence of nodes drawn from the context and term arena graphs, where the vertical order of each node corresponds the order it appears in the sequence.
+That means we can decode the strategy sequence by reading the full-opacity nodes top to bottom.
+The dashed lines between each row help the user in this top-to-bottom reading when a node is followed by one that is horizontally distant from it.
 
-+ idioms
-- idiom: change over time interactivity: change type parameter, controls what items are shown in all the views
-- 3 juxtaposed views:
-    - type, which shows the type but also acts as input
-    - arena, which shows the arena corresponding to the input type
-    - arena graph, which shows the arena graph corresponding to the input type and arena
-- for type and arena, marks can be thought of as points with a text label that is a base type or type operator (correspondingly a base arena or arena operator); horizontal ordering matters (strings read left-to-right); vertical position is uniform
-- all of those views also have containment poly marks that use the same color hue to denote correspondence of one mark in one view with another in the other views:
-- base type <-> base arena <-> base arena (sub)graph
-- the relative ordering is also the same for those marks
-- for arena and arena graph, the horizontal positions are also the same
-- this all encodes the base type origin attribute
+The graph layout algorithm used for the context and term arenas is the same as the one used for the arena viewer, with the difference that the row we pick for each node is the one that corresponds to its strategy sequence order.
+If a node is not part of the sequence, but one of its siblings is, then it is drawn in the same row as its sibling that is part of the sequence.
+Otherwise, it is drawn in the row immediately below its parent, as we can see in the second strategy sequence shown at the bottom in \cref{fig:strat-viewer-2}.
 
-- TODO: what's this coordination pattern called?
+\begin{figure}[!ht]
+    \centering
+    \includegraphics[width=0.6\linewidth]{strat-viewer-2.png}
+    \caption{Strategy viewer showing the visualization when the user inputs the program ``f: (unit -\textgreater{} unit) -\textgreater{} nat \textbar{}- f''.
+    In this example, we display two different strategy sequences, one on top of the other.
+    The arena view is repeated for the second strategy sequence, to keep it close to the arena graphs.}
+    \label{fig:strat-viewer-2}
+\end{figure}
 
-- arena graph
-- uses the standard encoding for nodes as mentioned before
-- vertical order of nodes encodes tree hierarchy, with root at the top
-- aggregated nodes are encoded with a double outline of the node mark poly
-- graph layout algorithm:
-    - based on a rectilinear grid
-    - data structure that encodes arena ASTs
-    - each base arena and arena operator of the arena gets its own column
-    - each node is positioned horizontally in the column for its base arena that has the same base type origin attribute
-    - each row of nodes is of a fixed length, so the vertical position is computed from the depth of the node in the arena graph
-    - D3 just for edge routing: TODO: how?
-- containment mark layout algorithm:
-    - ?
+Finally, we use a selection and highlighting idiom for node text labels that contain a variable, that is, a text of the format ``$n_i$''.
+This selection is triggered on mouse hover over any of those variable text labels, and it highlights all occurrences of the same variable text in the arena graph.
 
-+ usage scenario walkthrough
+\subsubsection{Supported tasks and design decisions}
 
-+ tasks:
-- TA1: identify neighborhood achieved by including the arena graph in the vis
-- TA2: identify subtrees rooted at question nodes: achieved by having question nodes drawn as square marks, which pop out against the circle marks which correspond to answer nodes
-- TA3: identify which base arena graph in an arena graph a node belongs to: achieved by the containment marks' hue, and by horizontal position
-redundantly encoded because this task is very important for understanding what a node in a graph means, and the corresponding between types and arenas.
+The strategy viewer supports tasks TS0, TS1, TS3, TA3, and TSA1.
 
-+ design decisions:
-- proponent/opponent is the least noticeable attribute encoded.
-this is because this attribute is not as important as the others to decode, and it has a very predictable structure: one layer of the tree is O, the other is P, and so on.
-- representing arenas as graphs is not a new idea, and was already used by e.g. honda \& yoshida, and follows naturally from the structure of arenas.
-- same for putting each base arena and arena operator into its own column: comes from abramsky and mccusker
-- the three coordinated views arise from the fact that game semantics is all about interpreting types as arenas: this is the core concept I'm trying to convey
-- interactivity allows readers to ask questions and answer their own questions by typing out what they want to visualize
-- parameter is type because that's what the reader should already be familiar with
-- we assume small graphs! 10 deep by 6 wide;
+First, task \ref{task:ts0} of identifying nodes that succeed other nodes is supported by the use of vertical order to encode sequence order for nodes in a strategy sequence.
 
-\subsubsection{Strategy viewer}
+Task \ref{task:ts1} of identifying the correspondence between a context, context type, context arena graph, and term, term type, term arena graph, is supported by the same coordinated idioms as used in the arena viewer, including the colored containment marks on each view of the strategy viewer, and the vertical alignment between corresponding marks of the arena view and the strategy sequences view.
+These common idioms also support \ref{task:ta3}.
 
-- screenshot
+Task \ref{task:ts3} refers to identifying occurrences of the same move name label in multiple nodes as a proxy for the variable copying behavior present in some programs of our reference programming language.
+This task is partially supported by our select and highlight idiom, but we chose to apply this idiom only for move name labels that have a variable name such as ``$n_0$'', because that unambigously identifies a copying behavior.
+If instead we had chosen to enable the select and highlight idiom for any kind of move label, we would run the risk of highlighting, say, all nodes that are labeled ``13'', but not all of those nodes could reflect a copying behavior of the program being visualized.
 
-+ idioms
-- change over time interactivity: change program parameter, controls what items are shown in all the views
-- 4 vertically juxtaposed views
-- program: just has program text label, single mark
-- strategy: has the strategy broken up into a context and a term, and also the term type; they're all point marks with text label, read left to right so horizontal position matters and vertical position is uniform
-- arena: has the context arena followed by the term arena
-- strategy sequences view: for each strategy sequence (small multiples?), stacked vertically, shows the context arena graph, term arena graph; nodes and edges that belong to one of the arena graphs but *not* to one of the subtrees are shown with reduced opacity, such that the resulting different colors encode belonging of a node/edge in the subtrees
+Finally, task \ref{task:tas1} of identifying which nodes and edges of the context or term arena graph are part of the strategy subtree is supported by using the different opacity (color) and size channels for nodes and edges in the strategy subtrees versus the ones not in the subtrees.
 
-- we reuse much of the visual encodings from the arena viewer: poly marks for nodes, w/ shape and outline color and containment marks and all that;
-- what is different here is that the vertical position isn't encoding the tree depth anymore, but instead the order in which the node appears in the strategy sequence; each row will have a single node from either subtree
+For this visualization, we considered having two separate views for showing strategy subtrees and its corresponding strategy sequence, where the strategy sequence view would show a linear sequence of nodes, and the strategy subtrees view would show the subtrees using the graph layout algorithm we used in the arena viewer.
+While this could make it faster to decode a strategy sequence, it would ultimately require more screen space.
+It would also require more effort to decode which base arena graph or arena operator a node in the sequence comes from.
+For those reasons, we ultimately we decided to show both the sequence and the subtrees in the same view.
 
-- interactivity in strategy sequences view: linked brushing that highlights all occurrences of a move name label that is a variable with background color and size increase on hover.
+Another decision we made was of how to show multiple strategy sequences for the same strategy.
+We decided to show each sequence in its own view, stacked vertically, because we wanted to keep the horizontal space usage minimal so that we could use the extra space in the strategy operator visualization, which we discuss next, and reuse the same visual structure for both visualizations.
+We think this decision is acceptable, even though it may require a reader to scroll down to see all of the strategy sequence views, because we don't aim to support a task for comparing two different strategy sequences of the same strategy.
+If we had that goal, we would have to consider a different, more compact visualization for strategy sequences.
 
-- a dashed line divides each row of node to facilitate the top to bottom reading
+\subsection{Strategy operator viewer}
 
-+ usage scenario walkthrough
+In the explainer, we define several strategy operators and builtin strategies, that is, strategies that don't correspond to a program in our reference programming language.
+Each of those definitions is accompanied by an interactive visualization which we will refer to as the \textit{strategy operator viewer}.
 
-+ tasks:
-    - identify sequence of nodes of each strategy sequence
-    - identify the correspondence between a context, context type, context arena and context arena graph, and same for term type etc: achieved by having the color-coded containment mark on each of those elements in each of the strategy, arena and strategy sequences view
-    - identify occurrences of different nodes with the same move name label in a strategy sequence;
-    partly supported, for variables, by linked brushing, when it's clear that multiple occurrences of the same variable label represent a copying behavior of the underlying move in the justified sequence; this is why linked brushing
-    - identify which nodes and edges in an arena graph are part of a strategy subtree: achieved by showing the 
+\begin{figure}[!ht]
+    \centering
+    \includegraphics[width=\linewidth]{strategy operators.png}
+    \caption{Strategy operator viewer showing the visualization when the user selects the operator ``Composition ;'' in the top row buttom, and inputs the first program ``\textbar{}- \textbackslash{}x: nat. x + 1'', and the second program ``f: nat -\textgreater{} nat \textbar{}- f 2''.
+    The structure is similar to that of the strategy viewer: we have, top to bottom, the program view, the strategy view, the arena view, and then the strategy sequence view, but now each of those is repeated side by side for the first and second programs, and there is a third column with the strategy, arena, and strategy sequence views that show the result of applying the selected operator to the first and second strategies.}
+    \label{fig:strat-op-viewer}
+\end{figure}
 
-+ design decisions:
+The strategy operator viewer is actually a set of different visualizations.
+First, the user can press one of the strategy operators or builtin strategies buttons.
+If the user presses the ``Composition ;'' button, the visualization shown in \cref{fig:strat-op-viewer} is displayed.
+Then, the user can input one program in the ``First program'' text-input widget, and another in the ``Second program'' text-input widget.
+After that, they can press the ``Apply Composition'' button, and the visualization is updated to show elements that match the inputs.
 
-- we encode both strategy sequences and strategy subtrees in the same vis to avoid using too much space, and also to really drive home the dual understanding of a strategy as a set of sequences and as a set of subtrees of arena graphs.
-- strategy sequences could be stacked vertically or horizontally; we chose to stack vertically for consistency, because in the next view for strategy operators, we'll have multiple strategy sequence views aligned horizontally.
-also note that comparing different sequences of the same strategy is not a task we chose to support
-- besides small graphs, we also assume not a lot of sequences will be part of a given strategy here; for viewing multiple sequences at once instead of relying on memory, another, more compact visualization for strategy sequences would be more appropriate
+The idioms of this visualization are largely the same as of the strategy viewer, so we can think of this visualization as having three columns, each with its own copy of the strategy viewer, except for the third column that has no program view.
+This structure matches the structure of the composition strategy operator, which accepts two strategy arguments, and produces a result strategy.
+So the first and second columns each correspond to the first and second arguments of this operator, which are controled by the user, and the third to the result.
 
-\subsubsection{Strategy operator and builtin viewers}
+The difference between this visualization and the strategy viewer is that here, we use the horizontal alignment of nodes across the three side by side strategy sequence views to indicate the correspondence between a node in one of the argument strategy sequences, and a node in the result strategy sequence.
+In the example shown in \cref{fig:strat-op-viewer}, the first node of the first argument and the last node of the second argument correspond to the first and last nodes of the result strategy sequence, so they are positioned in the same row.
+The correspondence between argument nodes and result nodes, if any exists, is a function of the behavior of the selected strategy operator.
 
-- basic screenshot
+\subsubsection{Supported tasks and design decisions}
 
-- this is a set of different visualizations, one for each of the strategy operators and builtin strategies (i.e. strategies that are not derived from a program) we define in the article
-- user can choose which operator or builtin to use via a set of buttons at the top row
 
-+ common idioms:
-+ for strategy operators vis:
-- interaction: there will be one or two parameters that describe the argument or arguments of the strategy operators; there are program views like in the strategy viewer
-- there will be two/three columns of views: one for each argument, and one for the result
-- each column has:
-- a strategy view
-- an arena view
-- strategy sequences multiview stacked vertically
-- these views all use the same idioms as before for strategy views
-- the difference is that, whenever a node from an argument strategy sequence has an equivalent in the result strategy sequence, they have the same vertical position in both. note that vertical ordering still encodes the position of a node in the strategy sequence.
+
 
 + tasks:
 - identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy, and similarly for strategy subtrees;
