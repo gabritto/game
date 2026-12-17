@@ -16,6 +16,12 @@
 
 \newcommand{\sem}[1]{\llbracket #1 \rrbracket}
 
+\newcounter{task}
+\renewcommand{\theHtask}{\arabic{task}}
+\crefname{task}{Task}{Tasks}
+\Crefname{task}{Task}{Tasks}
+\newcommand{\task}[1]{\renewcommand{\thetask}{#1}\refstepcounter{task}\textbf{(#1)}}
+
 
 \title{Visualizing call-by-value game semantics}
 \author{Gabriela Araujo Britto \href{mailto:garaujobritto@gmail.com}{garaujobritto@gmail.com}}
@@ -143,7 +149,8 @@ And an arena graph is either a base arena graph, or the combination of an arena 
 There is a one-to-one correspondence between these parts: between base types, base arenas, and base arena graphs.
 This correspondence means we can derive a categorical base type origin attribute for arenas: which base type an arena corresponds to, if any.
 There is also a one-to-one correspondence between type operator, arena operator, and arena graph operator, where an arena graph operator here means a particular way of composing two arena graphs into a single arena graph.
-Analogously, we can derive a categorical type operator origin attribute for arena operator, which indicates which type operator that arena operator comes from.
+Analogously, we can derive a categorical type operator origin attribute for arena operator, indicating which type operator that arena operator comes from.
+\textbf{TODO: unify this as a "type origin attribute"}
 
 Again, this correspondence comes from the fact that game semantics interprets each type as an arena, and similarly interprets each type operator as an arena operator, and the mathematical definition of an arena operator determines a specific way of composing arenas. When we interprete those arenas as arena graphs, we can interpret an arena operator as a way of composing those graphs.
 
@@ -206,8 +213,8 @@ Again, this correspondence comes from the fact that game semantics interprets ea
 \end{figure}
 
 Arena graphs are directed graphs, more specifically directed forests, i.e. sets of directed, rooted trees. As mentioned before, the nodes of the graph are the moves of the underlying arena, the edges of the graph are given by the enabling relation of the arena, and initial moves correspond to the root nodes of the trees.
-Each node has the following attributes: a move string label, an Opponent/Proponent (O/P) label, and a Question/Answer (Q/A) label. All of these attributes are categorical, and the last two have cardinality of 2.
-The move string label for a node comes from the name of the move that corresponds to that node, and the O/P and Q/A labels come from the labeling function of the underlying arena.
+Each node has the following attributes: a move name label, an Opponent/Proponent (O/P) label, and a Question/Answer (Q/A) label. All of these attributes are categorical, and the last two have cardinality of 2.
+The move name label for a node comes from the name of the move that corresponds to that node, and the O/P and Q/A labels come from the labeling function of the underlying arena.
 
 Additionally, for each node we can derive the base type origin attribute, similar to the same attribute derived for arenas.
 This categorical attribute indicates the corresponding base type of the base arena graph the node belongs to, if any.
@@ -303,7 +310,7 @@ This matches how a strategy is mathematically defined as a set of justified sequ
 Each strategy sequence then corresponds to a justified sequence, and the strategy sequence nodes are the corresponding moves from the justified sequence.
 The justification pointers of the justified sequences respecting the arenas' enabling relations means that the justification pointers correspond to a subset of edges in either arena's graph.
 
-In addition, each strategy is defined recursively as a combination of strategy operators and strategies, which we'll call strategy substrings for clarity.
+In addition, each strategy is defined recursively as a combination of strategy operators and strategies, which we'll call strategy substrings \textbf{TODO: fix this naming} for clarity.
 These strategy substrings also each correspond to a set of strategy sequences, which in turn each correspond to two strategy subtrees.
 These strategy sequences for the strategy substrings are transformed by the strategy operators into sequences that form the strategy sequence for the original strategy, and analogously, the corresponding strategy subtrees of the strategy substrings are transformed by the strategy operators into subtrees of the original strategy.
 This matches how game semantics defines the interpretation of programs into strategies recursively as a combination of the interpretation of pieces of the program into substrategies, and strategy operators.
@@ -377,33 +384,33 @@ We can further divide our tasks into the following subgoals:
 \begin{itemize}
     \item Understand arenas:
         \begin{itemize}
-            \item \textbf{(TA1)} Identify the neighborhood of a node in an arena graph.
+            \item \task{TA1}\label{task:ta1} Identify the neighborhood of a node in an arena graph.
             That corresponds to identifying the enabling relation component of an arena's mathematical definition.
-            \item \textbf{(TA2)} Identify subtrees of an arena graph that are rooted at nodes that have a Question label. The question moves of an arena have the meaning of calling a function in the reference programming language, so identifying subtrees rooted at a Question node corresponds to identifying which moves of an arena correspond to a function call.
-            \item \textbf{(TA3)} Identify which base arena graph in an arena graph a node belongs to.
+            \item \task{TA2}\label{task:ta2} Identify subtrees of an arena graph that are rooted at nodes that have a Question label. The question moves of an arena have the meaning of calling a function in the reference programming language, so identifying subtrees rooted at a Question node corresponds to identifying which moves of an arena correspond to a function call.
+            \item \task{TA3}\label{task:ta3} Identify which base arena graph in an arena graph a node belongs to.
             This corresponds to identifying the base arena origin of a move. \textbf{TODO: update to refer to origin attributes}
-            \item \textbf{(TA4)} Identify the correspondence between a base type, base arena, and base arena graph; identify the correspondence between a type operator, arena operator, and arena graph operator.
+            \item \task{TA4}\label{task:ta4} Identify the correspondence between a base type, base arena, and base arena graph; identify the correspondence between a type operator, arena operator, and arena graph operator.
             This corresponds to understanding how game semantics interprets types into arenas, and consequently base types into base arenas and type operators into arena operators.
-            \item \textbf{(TA5)} Identify how each arena graph operator combines arena graphs.
+            \item \task{TA5}\label{task:ta5} Identify how each arena graph operator combines two argument arena graphs into a resulting arena graph.
             This corresponds to understanding the mathematical definition of an arena operator, whose behavior is abstracted here as an arena graph operator.
         \end{itemize}
     \item Understand strategies:
         \begin{itemize}
-            \item \textbf{(TS0)} Identify which move succeeds a given move in the strategy sequences of a strategy.
+            \item \task{TS0}\label{task:ts0} Identify which move succeeds a given move in the strategy sequences of a strategy.
             This corresponds to understanding the structure of a given justified sequence which composes a strategy, which is one of the key definitions of game semantics.
-            \item \textbf{(TS1)} Identify the correspondence between a context, a context type, a context arena, and context arena graph.
+            \item \task{TS1}\label{task:ts1} Identify the correspondence between a context, a context type, a context arena, and context arena graph.
             Similarly, identify the correspondence between a term type, term arena, and term arena graph.
             This corresponds to understanding how a program, which is comprised of a context and a term, gives rise to a context type and a term type, and those in turn are interpreted as a context arena and term arena, with this last step being analogous to task TA4.
-            \item \textbf{(TS2)} Identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy, and similarly how each strategy subtree in strategy substrings transforms into a strategy subtree in a strategy.
+            \item \task{TS2}\label{task:ts2} Identify the correspondence between a strategy operator and how each strategy sequence in strategy substrings transforms into a strategy sequence in a strategy, and similarly how each strategy subtree in strategy substrings transforms into a strategy subtree in a strategy.
             This corresponds to understanding the mathematical definition of a strategy operator.
-            \item \textbf{TS3} Identify occurrences of different nodes with same move string label in a strategy sequence.
+            \item \task{TS3}\label{task:ts3} Identify occurrences of different nodes with same move name label in a strategy sequence.
             In a program such as $\cdot \vdash \lambda x: nat.\;x$, the variable $x$ is copied from the argument to the result of the function.
             When this program is translated into a strategy, this copying will show up in its justified sequences as a repetition of the same move.
-            So identifying multiple ocurrences of nodes with the same move label corresponds to identifying occurrences of the same move in a justified sequence of a strategy, which helps link the behavior of a strategy as a set of justified sequences with the behavior of a program.
+            So identifying multiple ocurrences of nodes with the same move name label corresponds to identifying occurrences of the same move in a justified sequence of a strategy, which helps link the behavior of a strategy as a set of justified sequences with the behavior of a program.
         \end{itemize}
     \item Understand the relationship between arenas and strategies:
         \begin{itemize}
-            \item \textbf{TAS1} Identify which nodes and edges in an arena graph are part of a strategy subtree.
+            \item \task{TAS1}\label{task:tas1} Identify which nodes and edges in an arena graph are part of a strategy subtree.
             This corresponds to understanding that the justified sequences in a strategy from arena $A$ to arena $B$ are composed of moves taken from those arenas, and their justification pointers come from the enabling relations of those arenas, which are key parts of the mathematical definition of justified sequences and therefore of strategies.
         \end{itemize}
 \end{itemize}
@@ -412,46 +419,152 @@ We can further divide our tasks into the following subgoals:
 %  You may not have much detail yet on visual encoding & idiom, but write down what you can.
 \section{Solution}
 
-Our article on game semantics explains the definitions of arenas and strategies, and embeds static and interactive visualizations for each definition and examples.
+Our article on game semantics explains the definitions of arenas and strategies, and embeds static and interactive visualizations for each definition.
+We will describe and visually analyze each of those.
 
-\subsection{Arenas}
+\subsection{Arena viewer}
 
-\textbf{TODO: switch order and actually show arena vis first, and talk about this}
-When visualizing arena graphs, some encodings will be used consistently throughout multiple visualizations.
-First, whenever a node is represented with a poly mark, the poly has either a circle or square shape, with the shape channel encoding the Q/A label attribute of the node, with circle for Answer and square for Question.
-The poly's outline hue of either blue or orange encodes the O/P label attribute of the node, with orange for Opponent and blue for Proponent. \textbf{TODO: accessibility of chosen hues}.
-The node's poly may optionally contain a text, which encodes its move string label.
-Edges don't have attributes, and so are represented as plain paths whose position varies to touch the polygons it links, and to avoid touching other polygons.
-Each edge has an arrow at the end to indicate its direction.
+The mathematical definition of arena in the article is accompanied by an embedded interactive visualization which we will refer to as the \textit{arena viewer}.
 
-\subsubsection{Arena graph operator figures}
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=\linewidth]{arena viewer.png}
+    \caption{Arena viewer showing the visualization when the user inputs the type ``nat -\textgreater{} nat''.
+    The top view, which also acts as a control widget for the visualization, shows the type the user input. The middle view shows the arena corresponding to that type, and the bottom view shows the arena graph corresponding to that arena.}
+    \label{fig:arena-viewer}
+\end{figure}
 
-\textbf{TODO: screenshot of one of those}
+In this visualization, shown in \cref{fig:arena-viewer}, the user can write a type from our reference programming language in the text-input widget titled ``Type'' in the top row.
+Then, they can press the ``Build Arena'' button to the right of the input form, and the visualization will update to show elements that match the input, or a parsing error message if what the user wrote is not recognized as part the reference programming language, as shown in \cref{fig:arena-viewer-error}.
 
-When explaining the definitions of each arena operator, we present a static visualization of their corresponding arena graph operator.
-In this visualization, there are two arena graphs $A$ and $B$ which the operator acts upon.
-Each arena graph is represented by two trees.
-Each tree is encoded as a glyph that is composed of two poly marks: a circle or square at the top, which represents the node that is the root of the tree, and a triangle below, which encodes all of the tree.
-Each triangle poly is filled with either a green or pink hue that encodes whether the tree belongs to arena $A$'s graph or arena $B$'s graph.
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=\linewidth]{arena viewer error.png}
+    \caption{Arena viewer showing a parsing error message when the user types ``nat -\textgreater{} na", which is not part of the reference language.}
+    \label{fig:arena-viewer-error}
+\end{figure}
+
+Assuming the user input is a valid type in our reference programming language, the visualization shows three elements in three vertically juxtaposed, coordinated views.
+First, the text-input widget that acts as the visualization parameter also doubles as the type view.
+In this view, a type is shown as a sequence of text marks that represent the base types and type operators that make up the type.
+Then, in the second view, the arena view, we show the arena that corresponds to the type above.
+Again, the arena is shown as a sequence of text marks that represent the base arenas and arena operators that make up the arena.
+In the third view, the arena graph view, we show the arena graph that corresponds to the arena above it.
+For the arena graph, we use a point mark for each node, with different symbols, square and circle, to encode the Question/Answer attribute.
+The outline hue of these symbols encodes the Proponent/Opponent node attribute.
+\textbf{TODO: where do hues come from?}
+We indicate an aggregate node by drawing the node symbol with a double outline, and we also show the move name label inside the node symbol.
+Edges of the graph are simple path marks connecting the node marks, with an arrow at one if its ends to indicate direction.
+
+We also draw color-coordinated containment marks on all three views.
+On the type view, those marks contain each base type.
+On the arena view, they contain each base arena, and on the bottom view, they contain the nodes of each corresponding base arena graph.
+The left-to-right order of each base type and type operator, base arena and arena operator, and the base arena graphs are also the same across the three views.
+The coordinated ordering and hues chosen for the base arenas and base arena graphs in the view redundantly encode the type origin attribute for base arenas and base arena graph nodes: if a base type's containment mark is filled with a green color, then the base arena whose type origin attribute matches that base type is also going to be wrapped in a containment mark filled with green, and all the nodes that share that base type origin attribute are also wrapped in a containment mark of the same color.
+
+In addition, nodes in the arena graph and base arenas and arena operators that have a matching type origin attribute are vertically aligned.
+The arena graph is otherwise drawn top to bottom in layers corresponding to its depth in the tree.
+
+\subsubsection{Graph layout algorithm}
+
+Nodes in an arena graph are aligned with their corresponding base arenas and arena operators.
+To achieve this, our graph layout algorithm is based on placing nodes on a rectilinear grid of rows and columns.
+First, we process the base arenas and arena operators of the arena, in the order in which they appear in the arena, create a column for each of them, and map their type origin attribute to that column.
+Then, we visit each graph node, and using the mapping of type origin attribute to column we constructed in the previous step, we assign each node to a column.
+We also assign a row to each node in the graph according to its depth in the tree.
+Edges are drawn in the next step, once we have computed positions for all of the nodes.
+Each endpoint of the edge is computed as from the border of the node symbols it connects.
+We first attempt to draw an edge directly between those endpoints, and check if the path collides with any nodes.
+If there are collisions, we then try a few different options for drawing a new path between those endpoints.
+We try to compute a rectangle whose opposing diagonal corners are the two endpoint nodes, and then compute an L-shaped path that passes through one of the rectangle corners not occupied by an endpoint node.
+If there are obstacles still, we try to compute a path that passes through an intermediary point that we try placing in each column of the graph grid, vertically aligned with the midpoint between the two endpoints.
+Then, if all of those fail to find a collision-free path, we fall back to using a path that passes through two intermediary points, horizontally aligned that we try placing in each column of the graph grid, vertically aligned with the two endpoints.
+
+\subsubsection{Supported tasks and design decisions}
+
+This visualization supports tasks TA1, TA2, and TA3.
+
+Interpreting the mathematical definition of arenas as a graph follows directly from the definition, where a set of moves of an arena can be interpreted as a set of nodes of a graph, and the enabling relation between two moves can be interpreted as edges of the graph, with the forest structure falling out of the additional constraints of that definition. \textbf{todo: include this? if so, link with next sentence}
+Task \ref{task:ta1} of identifying the neighborhood of a node in an arena graph is supported by the arena graph view and our usage of a node-link idiom for showing the graph.
+
+Task \ref{task:ta2} of identifying subtrees rooted at question nodes is supported by the encoding of the Question/Answer node attribute through different symbols, where question nodes are drawn as squares and answers as circles.
+We chose to use different symbols to encode this attribute as we found it provides reasonable visual popout to assist in this task without distracting from the other channels.
+The Proponent/Opponent node attribute, on the other hand, is encoded via the symbol's outline hue, which is less noticeable.
+This is an intentional choice, as this attribute is not very relevant for our supported tasks, and it has a predictable structure: each layer of the tree has only Proponent or Opponent nodes and they alternate by layers.
+
+Finally, the encoding of the type origin attribute via left-to-right order and colored containment marks coordinated across the three views, and via vertical alignment coordinated across the arena and arena graph views, all support task \ref{task:ta3} of identifying the correspondence between base type, base arena, and base arena graph, and type operator, arena operator, and graph operator.
+This task is very important, as it corresponds to understanding the core idea of game semantics interpreting types as arenas, therefore we chose to redundantly encode the type origin attribute.
+This is also why we chose to use colored containment marks for encoding this attribute, as it is a very noticeable aspect of our visualization.
+
+Our choice of interactivity is due to the motivation behind the explainer: allow the reader to explore and confirm their own understanding as they read the definitions.
+We chose to use types as parameters for the visualization because that is a concept we expect readers are familiar with, since we assume basic knowledge of programming language theory.
+
+\subsection{Arena graph operator figures}
+
+When explaining the definitions of each arena operator, we present a static visualization of the corresponding graph operator.
+For instance, right after the definition of the $\Rightarrow$ arena operator, the user will see the visualization in \cref{fig:arena-op}.
+
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=\linewidth]{arena op figure.png}
+    \caption{Arena operator figure showing a visualization for the graph operator that corresponds to the arena operator $\Rightarrow$.
+    The top row shows two views, one for a generic arena $A$, with an arena graph where only root nodes are shown, and the graph is aggregated into a triangle shape, and the same for a generic arena $B$.
+    The bottom view shows a generic representation for the result of applying the graph operator to the graphs of arenas $A$ and $B$.}
+    \label{fig:arena-op}
+\end{figure}
+
+In this visualization, we show two side-by-side views on the top, one for a generic arena $A$, and another for a generic arena $B$, which are the arguments of the graph operator.
+Each arena graph is shown as a set of trees.
+Each tree is encoded as a glyph that is composed of two symbol marks: a circle or square at the top for the root node of the tree, and a touching triangle below, which encodes all of the tree.
+Each triangle poly is filled with either a green or peach hue that encodes whether the tree belongs to arena $A$'s graph or arena $B$'s graph.
 It also contains a label naming the tree.
 
-- 3 juxtaposed views? one for A, one for B, one for A => B?
-- dashed rectangle: containment mark, labeled with name of the tree that is referred to in explanation
-- vertical position encodes direction of tree, from root to leaves
-- horizontal position just varies
-- ellipsis (poly?) mark \& dashed edges?
+The bottom view shows the result of applying the graph operator to the arguments displayed in the top views.
+The same glyph marks and colors from the top views are used, but now they are combined to show a new graph, with a new root node symbol drawn at the top, and edges drawn linking this new root node, and the roots of arena graphs $A$ and $B$.
+We also draw a containment rectangular mark around two subgraphs, and label each one, because those subgraphs are referenced in the textual explanation of the behavior of the operator we are visualizing.
+The same symbol and outline color encodings we used for nodes in the arena viewer are used here.
 
-* tensor product
-- trapezium mark is different, otherwise everything is similar
+We also use an ellipsis text mark to represent all other trees that could be part of the generic arenas but which we don't display, and a dashed edge to indicate an edge between a node and one of those trees represented by ellipsis.
 
-* decisions:
-- only the roots of the A and B trees matter for understanding the arena graph operators, so show tree with the root node + triangle glyph
-- we name exactly what we explain in the mathematical definition of the corresponding arena operator
-- before/after views?
+In addition to arena operator $\Rightarrow$, we also define operator $\otimes$ in the article, and use \cref{fig:arena-op-times} to visualize its corresponding graph operator behavior.
+The same idioms are used in this figure, except that now we use a trapezium shape to represent a tree without its root node.
 
-* tasks: TA5
+\begin{figure}[!ht]
+    \centering
+    \includegraphics[width=\linewidth]{arena op times figure.png}
+    \caption{Arena operator figure showing a visualization for the graph operator that corresponds to the arena operator $\otimes$.
+    The top row shows two views, one for a generic arena $A$, with an arena graph where only root nodes are shown, and the rest of the graph is aggregated into a trapezium shape, and the same for a generic arena $B$.
+    The bottom view shows a generic representation for the result of applying the graph operator to the graphs of arenas $A$ and $B$.}
+    \label{fig:arena-op-times}
+\end{figure}
 
-+ usage scenario walkthrough?
+\subsubsection{Supported tasks and design decisions}
+
+The arena graph operator figures support task \ref{task:ta5} of identifying how each arena graph operator combines its argument arena graphs into a resulting arena graph.
+The figures support this task by showing the argument arena graphs in the top views, juxtaposed with the resulting graph in the bottom view.
+Elements of each argument arena graph that remain the same are shown with similar visual encodings in the resulting graph.
+We opt to represent each tree in the argument arena graphs as a simplified glyph where only the root is discernible because that allows us to draw, in the bottom view, only the edges that are new and introduced by the graph operator being visualized.
+This allows the reader to focus on what changes between the arguments and the result graph, with all of the nodes and edges that remain the same being abstracted away and encoded by the triangule shapes.
+
+\subsection{Strategy viewer}
+
+The mathematical definition of strategy is accompanied by an embedded interactive visualization which we will refer to as the \textit{strategy viewer}.
+
+\begin{figure}[!ht]
+    \centering
+    \includegraphics[width=\linewidth]{strat viewer.png}
+    \caption{Strategy viewer showing the visualization when the user inputs the program ``|- \\x: nat. x + 1''.
+    The top view, which also acts as a control widget for the visualization, shows the program, including a context and a term, the user input. The second view shows the strategy corresponding to that type, and the third view shows the context and term arenas corresponding to the context and term of the program.
+    The bottom view shows the strategy sequences that make up the strategy. The sequence can be read top to bottom, looking only at the nodes and edges shown with full size and opacity.}
+    \label{fig:strat-viewer}
+\end{figure}
+
+In this visualization, shown in \cref{fig:strat-viewer}, the user can write a program from our reference programming language in the text-input widget titled "Program" in the top row.
+Then, they can press the ``Build Strategy'' button to the right, and the visualization will update to show elements that match the input, or a parsing error message if what the user wrote is not recognized as part of the reference programming language, similar to what happens in the arena viewer.
+
+Assuming the user input is a valid program in our reference programming language, the visualization shows four elements in four vertically juxtaposed, coordinated views.
+First, the text-input widget that acts as the visualization parameter also doubles as the program view.
+In this view, a program is shown as a sequence of its context followed by its term.
 
 \subsubsection{Arena viewer}
 
@@ -519,7 +632,7 @@ this is because this attribute is not as important as the others to decode, and 
 - we reuse much of the visual encodings from the arena viewer: poly marks for nodes, w/ shape and outline color and containment marks and all that;
 - what is different here is that the vertical position isn't encoding the tree depth anymore, but instead the order in which the node appears in the strategy sequence; each row will have a single node from either subtree
 
-- interactivity in strategy sequences view: linked brushing that highlights all occurrences of a move string label that is a variable with background color and size increase on hover.
+- interactivity in strategy sequences view: linked brushing that highlights all occurrences of a move name label that is a variable with background color and size increase on hover.
 
 - a dashed line divides each row of node to facilitate the top to bottom reading
 
@@ -528,7 +641,7 @@ this is because this attribute is not as important as the others to decode, and 
 + tasks:
     - identify sequence of nodes of each strategy sequence
     - identify the correspondence between a context, context type, context arena and context arena graph, and same for term type etc: achieved by having the color-coded containment mark on each of those elements in each of the strategy, arena and strategy sequences view
-    - identify occurrences of different nodes with the same move string label in a strategy sequence;
+    - identify occurrences of different nodes with the same move name label in a strategy sequence;
     partly supported, for variables, by linked brushing, when it's clear that multiple occurrences of the same variable label represent a copying behavior of the underlying move in the justified sequence; this is why linked brushing
     - identify which nodes and edges in an arena graph are part of a strategy subtree: achieved by showing the 
 
@@ -646,6 +759,8 @@ Final paper & 15h & & Dec 17th & Final writing pass \\
 \section{Related Work}
 
 \textbf{TODO: more stuff here}
+
+\textbf{TODO: vertical alignment from abramsky; generic arena op figures from honda}
 
 Diagrams have been used to depict strategies and arena operators in game semantics works.
 Abramsky and McCusker \cite{abramsky99} depict strategies with a diagram as shown in \cref{fig:abm-strat} using a grid layout, with vertical position encoding the order in which a move occurs in the strategy, and horizontal position encoding the arena to which that move belongs.
